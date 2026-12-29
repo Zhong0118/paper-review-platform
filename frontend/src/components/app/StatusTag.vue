@@ -17,6 +17,7 @@ const statusLabels: Record<string, string> = {
   TERMINATED: '已终止',
   REVIEW_REQUIRED: '待人工复核',
   PENDING_ASSIGNMENT: '待派单',
+  NEEDS_REASSIGNMENT: '待重新派单',
   PENDING_ACCEPTANCE: '待接单',
   IN_REVIEW: '评阅中',
   COMPLETED: '已完成',
@@ -27,7 +28,7 @@ const statusLabels: Record<string, string> = {
 const statusTone = computed(() => {
   if (props.status === 'COMPLETED') return 'success'
   if (['RETURNED', 'FAILED', 'TERMINATED'].includes(props.status)) return 'danger'
-  if (['REVIEW_REQUIRED', 'PENDING_ACCEPTANCE'].includes(props.status)) return 'warning'
+  if (['REVIEW_REQUIRED', 'PENDING_ACCEPTANCE', 'NEEDS_REASSIGNMENT'].includes(props.status)) return 'warning'
   if (['IN_REVIEW', 'UNDER_REVIEW'].includes(props.status)) return 'primary'
   if (props.status === 'RESULT_PROCESSING') return 'processing'
   return 'neutral'

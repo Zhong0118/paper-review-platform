@@ -1,9 +1,11 @@
 <script setup lang="ts">
 import { Rank } from '@element-plus/icons-vue'
-import { nextTick, ref, useId, watch } from 'vue'
+import { computed, nextTick, ref, useId, watch } from 'vue'
 import type { useColumnPreferences } from '@/composables/useColumnPreferences'
 
 const props = defineProps<{ preferences: ReturnType<typeof useColumnPreferences>; label: string }>()
+const movable = computed(() => props.preferences.orderedColumns.value.filter(c => c.id !== 'actions').length)
+const hasActions = computed(() => movable.value < props.preferences.orderedColumns.value.length)
 const open = ref(false), trigger = ref<HTMLButtonElement>(), panel = ref<HTMLElement>()
 const panelId = useId()
 const above = ref(false)
@@ -53,7 +55,7 @@ async function close() {
       <section v-if="open" :id="panelId" ref="panel" class="column-panel" :class="{ above }"
         :style="{ '--available': availableHeight + 'px' }" data-column-panel :aria-label="`${label}列设置`" @keydown.esc.stop="close">
         <header><strong>{{ label }}列设置</strong><button type="button" @click="close">关闭</button></header>
-        <p>拖动或用上下键调整顺序。必选列始终显示，操作列固定在最后。</p>
+        <p>拖动或用上下键调整顺序。必选列始终显示{{ hasActions ? '，操作列固定在最后' : '' }}。</p>
         <TransitionGroup name="column-option" tag="ul">
           <li v-for="(column, index) in preferences.orderedColumns.value" :key="column.id" :data-column-option="column.id" tabindex="0"
             @dragover.prevent @drop.prevent="drop(index)"
@@ -62,7 +64,7 @@ async function close() {
             <span v-else draggable="true" :data-column-drag="column.id" class="drag-handle" aria-hidden="true" @dragstart="startDrag($event, column.id)" @dragend="dragged = null"><Rank /></span>
             <label><input type="checkbox" :data-column-toggle="column.id" :checked="preferences.visibleColumns.value.some(c => c.id === column.id)" :disabled="column.required || column.id === 'actions'" @change="preferences.setVisible(column.id, ($event.target as HTMLInputElement).checked)">{{ column.label }}</label>
             <button type="button" :disabled="index === 0 || column.id === 'actions'" :aria-label="`上移${column.label}`" @click="move(column.id, index - 1)">上移</button>
-            <button type="button" :disabled="column.id === 'actions' || index >= preferences.orderedColumns.value.length - 2" :aria-label="`下移${column.label}`" @click="move(column.id, index + 1)">下移</button>
+            <button type="button" :disabled="column.id === 'actions' || index >= movable - 1" :aria-label="`下移${column.label}`" @click="move(column.id, index + 1)">下移</button>
           </li>
         </TransitionGroup>
         <p v-if="preferences.storageError.value" role="status">浏览器未能保存设置 当前选择仅在本次页面有效</p>

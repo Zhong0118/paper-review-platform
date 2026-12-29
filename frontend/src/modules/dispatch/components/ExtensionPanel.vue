@@ -30,6 +30,8 @@ const visible = computed(() => {
   return past.value ? history.value.filter(r => !r.actionable) : pending.value
 })
 const labels = { PENDING: '待审批', APPROVED: '已批准', REJECTED: '已驳回' }
+const tones = { PENDING: 'warning', APPROVED: 'success', REJECTED: 'danger' }
+const ended = (row: ExtensionRecord) => row.status === 'PENDING' && !row.actionable
 function expired(row: ExtensionRecord) {
   return row.can_approve === false || Date.parse(row.requested_due_at) <= Date.now()
 }
@@ -146,8 +148,8 @@ async function send(row?: ExtensionRecord, status?: 'APPROVED' | 'REJECTED') {
         focusTaskId ? '当前任务没有可见的延期申请' : taskId || past ? '暂无延期记录' : '暂无待审批申请' }}</p>
       <article v-for="r in visible" :key="r.id" :data-extension-status="r.status">
         <strong>
-          <template v-if="!taskId">{{ r.title || '匿名论文' }} · 任务 {{ r.task_id.slice(0, 8) }} · </template>
-          {{ r.status === 'PENDING' && !r.actionable ? '任务已结束（未审批）' : labels[r.status] }}
+          <template v-if="!taskId">{{ r.title || '匿名论文' }} · 任务 {{ r.task_id.slice(0, 8) }}</template>
+          <span class="extension-status" :class="ended(r) ? undefined : tones[r.status]">{{ ended(r) ? '任务已结束（未审批）' : labels[r.status] }}</span>
         </strong>
         <p>原截止 {{ beijingTime(r.original_due_at) }} → 申请截止 {{ beijingTime(r.requested_due_at) }}（北京时间）</p>
         <p>{{ beijingTime(r.requested_at) }} 申请：{{ r.reason }}</p>
@@ -169,25 +171,42 @@ async function send(row?: ExtensionRecord, status?: 'APPROVED' | 'REJECTED') {
   </section>
 </template>
 <style scoped>
-.extensions { display:grid; gap:.65rem; min-width:0; padding:1rem; border:1px solid #ccd7e1; border-radius:.35rem; background:white; color:#243846; font-size:.875rem; overflow-wrap:anywhere; }
-header,form,article { display:flex; flex-wrap:wrap; align-items:end; gap:.65rem; min-width:0; }
+.extensions { display:grid; gap:.75rem; min-width:0; padding:1rem; border:1px solid var(--color-border); border-radius:var(--radius-md); background:var(--color-bg); color:var(--color-text-body); font-size:.875rem; line-height:1.55; font-variant-numeric:tabular-nums; overflow-wrap:anywhere; }
+header,form,article { display:flex; flex-wrap:wrap; align-items:end; gap:.625rem; min-width:0; }
 header { align-items:center; }
+header strong { color:var(--color-text-strong); font-size:1rem; font-weight:600; }
 header button { margin-left:auto; }
-header span,.work-tabs span { color:var(--color-text-secondary); font-size:.8rem; }
-article { border-top:1px solid #dde3eb; padding-top:.65rem; }
+header span,.work-tabs span { color:var(--color-text-secondary); font-size:.8125rem; }
+article { gap:.375rem .625rem; padding-top:.75rem; border-top:1px solid var(--color-border); }
+.work-tabs + article { padding-top:0; border-top:0; }
 article > p,article > strong { width:100%; }
+article > strong { display:flex; flex-wrap:wrap; align-items:center; gap:.25rem .5rem; color:var(--color-text-strong); font-weight:600; }
 p { margin:0; }
-.success { color:#19654e; }
-.attention,[role=alert] { color:#90500e; }
-label { display:grid; gap:.25rem; flex:1 1 13rem; min-width:0; }
-input, button { box-sizing:border-box; min-width:0; max-width:100%; border:1px solid #becddd; border-radius:.35rem; padding:.45rem .65rem; font:inherit; }
-input { width:100%; }
-button { background:white; color:var(--color-primary); cursor:pointer; }
-button.primary { background:var(--color-primary); border-color:var(--color-primary); color:white; }
-button:disabled { opacity:.55; cursor:default; }
+.extension-status { padding:.0625rem .5rem; border:1px solid var(--color-status-neutral-border); border-radius:var(--radius-xs); background:var(--color-status-neutral-bg); color:var(--color-status-neutral-fg); font-size:.75rem; font-weight:550; line-height:1.25rem; }
+.extension-status.warning { border-color:var(--color-status-warning-border); background:var(--color-status-warning-bg); color:var(--color-status-warning-fg); }
+.extension-status.success { border-color:var(--color-status-success-border); background:var(--color-status-success-bg); color:var(--color-status-success-fg); }
+.extension-status.danger { border-color:var(--color-status-danger-border); background:var(--color-status-danger-bg); color:var(--color-status-danger-fg); }
+p.success { color:var(--color-success); }
+.attention { color:var(--color-warning); }
+[role=alert] { padding:.5rem .75rem; border:1px solid var(--color-status-danger-border); border-radius:var(--radius-sm); background:var(--color-status-danger-bg); color:var(--color-status-danger-fg); }
+label { display:grid; flex:1 1 13rem; gap:.25rem; min-width:0; color:var(--color-text-secondary); font-size:.8125rem; }
+input,:is(header,form,article) > button {
+  box-sizing:border-box; min-width:0; max-width:100%; min-height:var(--control-height); padding:0 .75rem; border:1px solid var(--color-border-strong); border-radius:var(--radius-sm);
+  background:var(--color-bg); font:inherit; font-size:.875rem; transition:border-color var(--duration-fast),background-color var(--duration-fast);
+}
+input { width:100%; color:var(--color-text-primary); }
+input:enabled:hover { border-color:var(--color-border-hover); }
+input:focus-visible { border-color:var(--color-focus); outline-offset:0; }
+input:disabled { background:var(--color-fill); }
+:is(header,form,article) > button { color:var(--color-primary); font-weight:550; cursor:pointer; }
+:is(header,form,article) > button:enabled:hover { border-color:var(--color-border-hover); background:var(--color-primary-50); }
+:is(form,article) > button.primary { border-color:var(--color-primary); background:var(--color-primary); color:var(--color-text-inverse); }
+:is(form,article) > button.primary:enabled:hover { border-color:var(--color-primary-hover); background:var(--color-primary-hover); }
+:is(header,form,article) > button:disabled { border-color:var(--color-border); background:var(--color-fill); color:var(--color-text-disabled); cursor:not-allowed; }
 @media(max-width:640px) {
   .extensions { padding:.75rem; }
   label { flex-basis:100%; }
-  form button,article > button { flex:auto; }
+  input,:is(form,article) > button { min-height:var(--control-height-touch); }
+  :is(form,article) > button { flex:auto; }
 }
 </style>
