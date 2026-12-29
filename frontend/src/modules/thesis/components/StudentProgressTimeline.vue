@@ -43,17 +43,23 @@ const stageLabels = {
 </template>
 
 <style scoped>
+.student-progress {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0.75rem;
+}
+
 .draft-feedback {
   margin: 0;
   padding: 0.75rem 1rem;
-  border-left: 3px solid var(--color-primary);
-  background: var(--color-fill);
+  border: 1px solid var(--color-status-warning-border);
+  border-radius: var(--radius-md);
+  background: var(--color-status-warning-bg);
+  color: var(--color-text-strong);
+  font-size: 0.875rem;
+  line-height: 1.65;
   overflow-wrap: anywhere;
   white-space: pre-wrap;
-}
-.student-progress {
-  display: grid;
-  gap: 0.625rem;
 }
 
 .student-progress > header {
@@ -65,35 +71,42 @@ const stageLabels = {
 
 .student-progress header span {
   color: var(--color-text-secondary);
-  font-family: var(--font-data);
-  font-size: 0.6875rem;
-  letter-spacing: 0.08em;
+  font-size: 0.8125rem;
 }
 
 .student-progress h2 {
-  margin: 0.2rem 0 0;
-  color: var(--color-text-primary);
-  font-family: var(--font-display);
+  margin: 0.125rem 0 0;
+  color: var(--color-text-strong);
   font-size: 1rem;
+  font-weight: 600;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
 }
 
 .student-progress header strong {
+  flex-shrink: 0;
   color: var(--color-primary-active);
   font-size: 0.8125rem;
+  font-weight: 550;
 }
 
 .student-progress__terminated {
   margin: 0;
-  padding: 1rem;
-  border: 1px solid var(--color-danger);
-  background: var(--color-bg);
-  color: var(--color-danger);
+  padding: 0.75rem 1rem;
+  border: 1px solid var(--color-status-danger-border);
+  border-radius: var(--radius-md);
+  background: var(--color-status-danger-bg);
+  color: var(--color-status-danger-fg);
+  font-size: 0.875rem;
+  line-height: 1.65;
+  overflow-wrap: anywhere;
 }
 
 @media (max-width: 640px) {
   .student-progress > header {
     align-items: start;
     flex-direction: column;
+    gap: 0.25rem;
   }
 }
 </style>

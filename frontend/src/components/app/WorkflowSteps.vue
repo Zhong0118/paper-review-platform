@@ -36,21 +36,24 @@ defineProps<{
 .workflow {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(9rem, 1fr));
-  padding: 0;
   margin: 0;
+  padding: 0;
+  overflow: hidden;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-bg);
   list-style: none;
-  border: 1px solid #dce3e9;
-  background: #fff;
 }
 
 .workflow__step {
   display: flex;
-  min-height: 4.5rem;
+  min-height: 4rem;
   gap: 0.625rem;
   align-items: center;
-  padding: 0.75rem;
-  border-right: 1px solid #e6ebef;
-  color: #77838e;
+  padding: 0.625rem 1rem;
+  border-right: 1px solid var(--color-border-subtle);
+  color: var(--color-text-tertiary);
+  font-size: 0.875rem;
 }
 
 .workflow__step:last-child {
@@ -67,19 +70,22 @@ defineProps<{
   display: block;
 }
 
+.workflow__step strong {
+  font-weight: 550;
+}
+
 .workflow__step small {
   margin-top: 0.125rem;
-  font-size: 0.6875rem;
+  font-size: 0.75rem;
 }
 
 .workflow__step--complete {
-  color: #2e7d32;
-  background: #f7fbf7;
+  color: var(--color-status-success-fg);
 }
 
 .workflow__step--current {
-  box-shadow: inset 0 -3px #1b4f8a;
-  color: #123d6b;
-  background: #f4f8fc;
+  box-shadow: inset 0 -2px var(--color-primary);
+  background: var(--color-surface-selected);
+  color: var(--color-primary-active);
 }
 </style>

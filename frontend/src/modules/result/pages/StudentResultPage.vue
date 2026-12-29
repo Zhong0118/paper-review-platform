@@ -26,6 +26,7 @@ import StudentObjectionTimeline from '../components/StudentObjectionTimeline.vue
 import ObjectionPublication from '../components/ObjectionPublication.vue'
 import StudentResultSelector from '../components/StudentResultSelector.vue'
 import StudentScoreDimensions, { publicationDimensions } from '../components/StudentScoreDimensions.vue'
+import PublicationSheet from '../components/PublicationSheet.vue'
 import ReviewOutcomeNotice from '../components/ReviewOutcomeNotice.vue'
 
 const timeScope = useTimeScope()
@@ -382,15 +383,12 @@ onBeforeUnmount(() => {
       </section>
 
       <template v-else>
-        <div class="result-tools" v-if="demoEnabled || result || theses.length > 1 || (outsideScope && theses.length)">
-          <StudentResultSelector v-if="demoEnabled || theses.length > 1 || (outsideScope && theses.length)"
-            :theses="outsideScope ? [selectedThesis, ...theses] : theses"
-            :model-value="selectedThesis.id"
-            @update:model-value="changeSelection('thesisId', $event)"
-          />
-          <h2 v-else-if="result">{{ selectedThesis.title }} <small>{{ selectedThesis.anonymousId }}</small></h2>
-        </div>
-        <p v-if="outsideScope" role="status">当前论文不在所选时间范围内，已按链接单独显示</p>
+        <StudentResultSelector v-if="demoEnabled || theses.length > 1 || (outsideScope && theses.length)"
+          :theses="outsideScope ? [selectedThesis, ...theses] : theses"
+          :model-value="selectedThesis.id"
+          @update:model-value="changeSelection('thesisId', $event)"
+        />
+        <p v-if="outsideScope" class="scope-note" role="status">当前论文不在所选时间范围内，已按链接单独显示</p>
         <StudentProgressTimeline v-if="!result || demoEnabled" :thesis="selectedThesis" />
 
         <template v-if="!result">
@@ -411,37 +409,41 @@ onBeforeUnmount(() => {
         </template>
 
         <template v-else>
-          <section v-if="demoEnabled" class="student-result-page__summary">
-            <div data-result-total>
-              <span>综合总分</span>
-              <strong>{{ result.totalScore.toFixed(1) }}</strong>
-            </div>
-            <div>
-              <span>汇总结论</span>
-              <strong>{{ result.conclusion }}</strong>
-            </div>
-            <div>
-              <span>发布时间</span>
-              <strong>{{ result.publishedAt }}</strong>
-            </div>
-          </section>
-
-          <ResultSummaryPanel v-if="!demoEnabled && publishedMeta" :average="result.totalScore" :conclusion="result.conclusion" published>
-            <ReviewOutcomeNotice audience="student" :outcome="publishedMeta.outcome" :rule-version="publishedMeta.ruleVersion"
-              :publication="publishedMeta" :correction-pending="publishedMeta.correctionPending">
-              <div v-if="result.objection || canCreateObjection" class="work-actions">
-                <button v-if="result.objection" type="button" data-jump-reply @click="jumpToObjection('status')">
-                  {{ unresolvedObjection ? '查看异议进度' : '查看学校答复' }}<template v-if="previousEdition">（第 {{ previousEdition }} 版）</template>
-                </button>
-                <button v-if="canCreateObjection" type="button" data-jump-objection @click="jumpToObjection('form')">
-                  <template v-if="previousEdition && publishedMeta.publication_no">对第 {{ publishedMeta.publication_no }} 版</template>提出异议
-                </button>
+          <PublicationSheet>
+            <template #title>
+              <h2>{{ selectedThesis.title }}</h2>
+              <p>论文编号 {{ selectedThesis.anonymousId }}</p>
+            </template>
+            <section v-if="demoEnabled" class="student-result-page__summary">
+              <div data-result-total>
+                <span>综合总分</span>
+                <strong>{{ result.totalScore.toFixed(1) }}</strong>
               </div>
-            </ReviewOutcomeNotice>
-          </ResultSummaryPanel>
-
-          <AnonymousResultTable :rows="result.results" :summarized="!demoEnabled" />
-          <StudentScoreDimensions :dimensions="result.dimensions" />
+              <div>
+                <span>汇总结论</span>
+                <strong>{{ result.conclusion }}</strong>
+              </div>
+              <div>
+                <span>发布时间</span>
+                <strong>{{ result.publishedAt }}</strong>
+              </div>
+            </section>
+            <ResultSummaryPanel v-if="!demoEnabled && publishedMeta" :average="result.totalScore" :conclusion="result.conclusion" published>
+              <ReviewOutcomeNotice audience="student" :outcome="publishedMeta.outcome" :rule-version="publishedMeta.ruleVersion"
+                :publication="publishedMeta" :correction-pending="publishedMeta.correctionPending">
+                <div v-if="result.objection || canCreateObjection" class="work-actions">
+                  <button v-if="result.objection" type="button" data-jump-reply @click="jumpToObjection('status')">
+                    {{ unresolvedObjection ? '查看异议进度' : '查看学校答复' }}<template v-if="previousEdition">（第 {{ previousEdition }} 版）</template>
+                  </button>
+                  <button v-if="canCreateObjection" type="button" data-jump-objection @click="jumpToObjection('form')">
+                    <template v-if="previousEdition && publishedMeta.publication_no">对第 {{ publishedMeta.publication_no }} 版</template>提出异议
+                  </button>
+                </div>
+              </ReviewOutcomeNotice>
+            </ResultSummaryPanel>
+            <AnonymousResultTable :rows="result.results" :summarized="!demoEnabled" />
+            <StudentScoreDimensions :dimensions="result.dimensions" />
+          </PublicationSheet>
           <details v-if="!demoEnabled" data-published-progress>
             <summary>查看送审进度</summary>
             <StudentProgressTimeline :thesis="selectedThesis" compact />
@@ -497,6 +499,7 @@ onBeforeUnmount(() => {
             </button>
             <button
               ref="confirmSubmission"
+              class="is-primary"
               type="button"
               data-action="confirm-objection"
               :disabled="submitting"
@@ -512,121 +515,95 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
-.result-tools { display:flex; align-items:center; flex-wrap:wrap; gap:.4rem 1rem; }
-.result-tools h2 { font-size:1.05rem; font-weight:600; overflow-wrap:anywhere; }
-.result-tools small { font-size:.8rem; font-weight:400; color:#52677f; font-family:var(--font-data); }
-.student-result-page .work-actions { order:3; margin-left:auto; }
-.result-tools .result-selector { min-width:0; flex:1 1 min(25rem,100%); }
-.result-tools :deep(select) { width:100%; }
-@media(max-width:640px) {
-  .student-result-page { row-gap:.75rem; }
-  .student-result-page .work-actions { margin-left:0; }
-}
-[data-history] { padding: 1rem; border: 1px solid var(--color-border); background: white; font-size: .875rem; }
-[data-history] summary { cursor: pointer; font-weight: 650; }
-[data-history] article { border-top: 1px solid var(--color-border); padding-top: .75rem; margin-top: .75rem; }
-[data-history] p { margin: .35rem 0; overflow-wrap: anywhere; white-space: pre-wrap; }
-[data-history] time { color: var(--color-text-secondary); }
-
-.student-result-page__unpublished a {color:var(--color-primary); text-decoration:underline}
 .student-result-page {
   display: grid;
-  grid-template-columns: minmax(0,1fr);
+  grid-template-columns: minmax(0, 1fr);
   gap: 1rem;
   min-width: 0;
+  color: var(--color-text-body);
+  font-size: 0.875rem;
 }
+
+.student-result-page .work-actions { order: 3; margin-left: auto; }
+.scope-note { color: var(--color-text-secondary); font-size: 0.8125rem; }
 
 .student-result-page__feedback,
 .student-result-page__state,
-.student-result-page__unpublished {
+.student-result-page__unpublished,
+[data-history] {
   margin: 0;
-  padding: 1rem;
+  padding: 0.875rem 1rem;
   border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
   background: var(--color-bg);
 }
 
-[data-published-progress] summary { color: var(--color-primary-active); font-size: .875rem; cursor: pointer; overflow-wrap: anywhere; }
-[data-published-progress][open] summary { margin-bottom: .75rem; }
-.student-result-page__feedback[data-kind="error"] { color: var(--color-danger); }
-.student-result-page__feedback[data-kind="notice"] { color: var(--color-primary-active); }
-.student-result-page__feedback[data-kind="success"] {
-  border-color: #9ec3a1;
-  color: var(--color-success);
+.student-result-page__feedback[data-kind='error'] {
+  border-color: var(--color-status-danger-border);
+  background: var(--color-status-danger-bg);
+  color: var(--color-status-danger-fg);
+}
+.student-result-page__feedback[data-kind='notice'] {
+  border-color: var(--color-status-info-border);
+  background: var(--color-status-info-bg);
+  color: var(--color-status-info-fg);
+}
+.student-result-page__feedback[data-kind='success'] {
+  border-color: var(--color-status-success-border);
+  background: var(--color-status-success-bg);
+  color: var(--color-status-success-fg);
 }
 
 .student-result-page__state,
 .student-result-page__unpublished {
+  padding: 2rem 1rem;
+  color: var(--color-text-secondary);
   text-align: center;
 }
-
+.student-result-page__state[role='alert'] p { color: var(--color-danger); }
 .student-result-page__state button {
-  padding: 0.5rem 0.75rem;
+  min-height: var(--control-height);
+  margin: 0.75rem 0.25rem 0;
+  padding: 0 0.875rem;
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--color-bg);
+  color: var(--color-primary);
+  font-weight: 550;
+  cursor: pointer;
 }
+.student-result-page__state button:hover { border-color: var(--color-border-hover); background: var(--color-surface-hover); }
 
-.student-result-page__unpublished h2 {
-  margin: 0;
-  font-family: var(--font-display);
-  font-size: 1.1rem;
-}
-
-.student-result-page__unpublished > p {
-  color: var(--color-text-secondary);
-  font-size: 0.75rem;
-}
-
+.student-result-page__unpublished h2 { margin: 0 0 0.25rem; color: var(--color-text-strong); font-size: 1.125rem; font-weight: 600; }
+.student-result-page__unpublished a { color: var(--color-primary); font-weight: 550; text-decoration: underline; text-underline-offset: 0.2em; }
 .student-result-page__unpublished div {
   display: grid;
-  gap: 0.25rem;
-  margin-top: 1rem;
+  gap: 0.125rem;
+  max-width: 32rem;
+  margin: 1.25rem auto 0;
   padding-top: 1rem;
-  border-top: 1px solid var(--color-border);
+  border-top: 1px solid var(--color-border-subtle);
 }
+.student-result-page__unpublished strong { color: var(--color-text-primary); font-weight: 400; overflow-wrap: anywhere; }
+.student-result-page__unpublished :is(span, time) { font-size: 0.8125rem; font-variant-numeric: tabular-nums; }
 
-.student-result-page__unpublished span,
-.student-result-page__unpublished time {
-  color: var(--color-text-secondary);
-  font-size: 0.6875rem;
-}
+:is([data-published-progress], [data-history]) summary { width: fit-content; max-width: 100%; color: var(--color-primary); cursor: pointer; overflow-wrap: anywhere; }
+[data-published-progress][open] summary { margin-bottom: 0.75rem; }
+[data-history] summary { font-weight: 550; }
+[data-history] article { margin-top: 0.75rem; padding-top: 0.75rem; border-top: 1px solid var(--color-border-subtle); }
+[data-history] p { max-width: 46rem; margin: 0.375rem 0; line-height: 1.7; overflow-wrap: anywhere; white-space: pre-wrap; }
+[data-history] time { color: var(--color-text-secondary); font-size: 0.8125rem; font-variant-numeric: tabular-nums; }
 
 .student-result-page__summary {
   display: grid;
+  grid-column: 1 / -1;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr));
-  border: 1px solid var(--color-border);
-  background: var(--color-bg);
+  border-block: 1px solid var(--color-border);
 }
-
-.student-result-page__summary div {
-  min-width: 0;
-  padding: 1rem;
-  border-right: 1px solid var(--color-border);
-}
-
-.student-result-page__summary div:last-child {
-  border-right: 0;
-}
-
-.student-result-page__summary span,
-.student-result-page__summary strong {
-  display: block;
-}
-
-.student-result-page__summary span {
-  color: var(--color-text-secondary);
-  font-size: 0.6875rem;
-}
-
-.student-result-page__summary strong {
-  margin-top: 0.25rem;
-  overflow-wrap: anywhere;
-  font-family: var(--font-display);
-  font-size: 1.05rem;
-}
-
-.student-result-page__summary [data-result-total] strong {
-  color: var(--color-primary);
-  font-family: var(--font-data);
-  font-size: 1.65rem;
-}
+.student-result-page__summary div { min-width: 0; padding: 0.875rem 1rem; }
+.student-result-page__summary span { display: block; color: var(--color-text-secondary); font-size: 0.8125rem; }
+.student-result-page__summary strong { color: var(--color-text-strong); font-size: 1.125rem; font-weight: 600; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.student-result-page__summary [data-result-total] strong { color: var(--color-primary); font-size: 1.75rem; }
 
 .student-result-page__modal-backdrop {
   position: fixed;
@@ -635,7 +612,7 @@ onBeforeUnmount(() => {
   place-items: center;
   inset: 0;
   padding: 1rem;
-  background: rgb(18 36 51 / 0.56);
+  background: var(--color-overlay);
 }
 
 .student-result-page__dialog {
@@ -644,55 +621,35 @@ onBeforeUnmount(() => {
   max-height: calc(100dvh - 2rem);
   overflow: auto;
   overflow-wrap: anywhere;
-  padding: 1.25rem;
-  border: 1px solid var(--color-border);
-  border-radius: .5rem;
+  padding: 1.25rem 1.5rem;
+  border-radius: var(--radius-md);
   background: var(--color-bg);
-  box-shadow: var(--shadow-md);
+  box-shadow: var(--shadow-lg);
+  font-size: 0.875rem;
 }
-
-.student-result-page__dialog h2 {
-  margin: 0;
-  font-size: 1.125rem;
-  font-weight: 600;
-}
-
-.student-result-page__dialog p {
-  color: var(--color-text-secondary);
-  font-size: .875rem;
-  line-height: 1.7;
-}
-
-.student-result-page__dialog div {
-  display: flex;
-  gap: 0.75rem;
-  justify-content: flex-end;
-  margin-top: 1rem;
-}
-
+.student-result-page__dialog h2 { margin: 0; color: var(--color-text-strong); font-size: 1.125rem; font-weight: 600; }
+.student-result-page__dialog p { margin-top: 0.5rem; color: var(--color-text-secondary); line-height: 1.65; }
+.student-result-page__dialog h2 + p { color: var(--color-text-strong); }
+.student-result-page__dialog div { display: flex; gap: 0.5rem; justify-content: flex-end; margin-top: 1.25rem; }
 .student-result-page__dialog button {
-  padding: 0.55rem 0.75rem;
-  border: 1px solid var(--color-border);
-  border-radius: .375rem;
-  background: white;
-  color: var(--color-text-primary);
-  font-weight: 700;
+  min-height: 2.5rem;
+  padding: 0 1rem;
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--color-bg);
+  color: var(--color-text-body);
+  font-weight: 550;
+  cursor: pointer;
+  transition: background-color var(--duration-fast), border-color var(--duration-fast);
 }
-
-.student-result-page__dialog [data-action='confirm-objection'] {
-  border-color: var(--color-primary);
-  background: var(--color-primary);
-  color: white;
-}
+.student-result-page__dialog button:hover:enabled { border-color: var(--color-border-hover); background: var(--color-surface-hover); }
+.student-result-page__dialog button.is-primary { border-color: var(--color-primary); background: var(--color-primary); color: var(--color-text-inverse); }
+.student-result-page__dialog button.is-primary:hover:enabled { border-color: var(--color-primary-hover); background: var(--color-primary-hover); }
+.student-result-page__dialog button:disabled { opacity: 0.55; cursor: default; }
 
 @media (max-width: 640px) {
-  .student-result-page__summary {
-    grid-template-columns: 1fr;
-  }
-
-  .student-result-page__summary div {
-    border-right: 0;
-    border-bottom: 1px solid var(--color-border);
-  }
+  .student-result-page { row-gap: 0.75rem; }
+  .student-result-page .work-actions { margin-left: 0; }
+  .student-result-page__dialog button { flex: 1; }
 }
 </style>

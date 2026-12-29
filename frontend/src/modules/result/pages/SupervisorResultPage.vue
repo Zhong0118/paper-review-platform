@@ -13,6 +13,7 @@ import { portalMenus } from '@/router/menus'
 import { useAuthStore } from '@/stores/auth'
 import AnonymousResultTable from '../components/AnonymousResultTable.vue'
 import ResultSummaryPanel from '../components/ResultSummaryPanel.vue'
+import PublicationSheet from '../components/PublicationSheet.vue'
 import ReviewOutcomeNotice from '../components/ReviewOutcomeNotice.vue'
 import StudentScoreDimensions, { publicationDimensions } from '../components/StudentScoreDimensions.vue'
 
@@ -144,58 +145,73 @@ watch([timeScope.scope, timeScope.identity], () => { if (!demoEnabled && useAuth
             </table>
           </template>
         </section>
-        <section class="publication" v-if="demoEnabled || selected || !theses.length || visible.length">
-          <h2 class="selected" v-if="selected">{{ selected.student_name }} · {{ selected.title }} <small>{{ selected.id.slice(0, 8) }}</small></h2>
-      <p v-if="loading" role="status">正在加载结果…</p>
-      <section v-else-if="error" role="alert">
-        <p>{{ error }}</p>
-        <button data-action="retry-results" type="button" @click="retry">重新加载</button>
-      </section>
-      <p v-else-if="!demoEnabled && visible.length && !selected" class="work-empty">请选择一篇论文查看已发布结果</p>
-      <template v-else-if="rows.length">
-        <ResultSummaryPanel :average="score" :conclusion="conclusion" published>
-          <template v-if="!demoEnabled && outcome" #default>
-            <ReviewOutcomeNotice audience="supervisor" :outcome="outcome" :rule-version="ruleVersion"
-              :publication="publication" :correction-pending="correctionPending" />
+        <p v-if="!demoEnabled && visible.length && !selected && !loading && !error" class="work-empty choose">请选择一篇论文查看已发布结果</p>
+        <component :is="selected ? PublicationSheet : 'section'" v-else-if="demoEnabled || selected || !theses.length || visible.length" class="publication">
+          <template v-if="selected" #title>
+            <h2 class="selected">{{ selected.title }}</h2>
+            <p>学生 {{ selected.student_name }} · 论文编号 {{ selected.id.slice(0, 8) }}</p>
           </template>
-        </ResultSummaryPanel>
-        <AnonymousResultTable :rows="rows" :summarized="!demoEnabled" />
-        <StudentScoreDimensions v-if="!demoEnabled" :dimensions="dimensions" />
-      </template>
-      <section v-else class="empty">
-        <h2>{{ demoEnabled ? '结果尚未发布' : '暂无已发布结果' }}</h2>
-        <p>所指导学生的结果经学校发布后将在此展示。</p>
-      </section>
-        </section>
+          <p v-if="loading" class="state" role="status">正在加载结果…</p>
+          <section v-else-if="error" class="state" role="alert">
+            <p>{{ error }}</p>
+            <button data-action="retry-results" type="button" @click="retry">重新加载</button>
+          </section>
+          <template v-else-if="rows.length">
+            <ResultSummaryPanel :average="score" :conclusion="conclusion" published>
+              <template v-if="!demoEnabled && outcome" #default>
+                <ReviewOutcomeNotice audience="supervisor" :outcome="outcome" :rule-version="ruleVersion"
+                  :publication="publication" :correction-pending="correctionPending" />
+              </template>
+            </ResultSummaryPanel>
+            <AnonymousResultTable :rows="rows" :summarized="!demoEnabled" />
+            <StudentScoreDimensions v-if="!demoEnabled" :dimensions="dimensions" />
+          </template>
+          <section v-else class="state">
+            <h2>{{ demoEnabled ? '结果尚未发布' : '暂无已发布结果' }}</h2>
+            <p>所指导学生的结果经学校发布后将在此展示。</p>
+          </section>
+        </component>
       </div>
     </div>
   </PortalLayout>
 </template>
 <style scoped>
-.result-page,.results,.publication {display:grid;align-content:start;gap:1rem;min-width:0;grid-template-columns:minmax(0,1fr)}
-.split {grid-template-columns:minmax(17rem,30%) minmax(0,1fr);align-items:start}
-.choices {background:white;border:1px solid var(--color-border);max-height:72vh;overflow:auto;border-radius:.4rem}
-.list-title {padding:.85rem 1rem;color:#344960;font-weight:600;font-size:.9rem}
-.picker {display:none}
-.choices table {width:100%;font-size:.875rem;border-collapse:collapse;color:#30465d}
-.choices th {background:#f4f7fa;position:sticky;top:0;text-align:left;font-size:.81rem;font-weight:500}
-.choices td,.choices th {padding:.7rem .85rem;border-top:1px solid var(--color-border);overflow-wrap:anywhere}
-.choices td:first-child {width:5.7rem}
-.choices button {text-align:left;cursor:pointer;color:var(--color-primary)}
-.choices small,.selected small {color:var(--color-text-secondary);font-family:var(--font-data);font-size:.81rem}
-.choices small {display:block}
-.choices tr:hover {background:#f8fbff}
-.choices .current {background:#edf5ff;box-shadow:inset 3px 0 var(--color-primary)}
-.publication h2 {font-size:1.1rem;overflow-wrap:anywhere}
+.result-page,.results { display:grid; align-content:start; gap:1rem; min-width:0; grid-template-columns:minmax(0,1fr); }
+.publication:not(.sheet) { display:grid; gap:1rem; min-width:0; }
+.split { grid-template-columns:minmax(17rem,26%) minmax(0,1fr); align-items:start; }
+
+.choices { max-height:calc(100dvh - 9rem); overflow:auto; border:1px solid var(--color-border); border-radius:var(--radius-md); background:var(--color-bg); font-size:.875rem; }
+.list-title { padding:.75rem 1rem; color:var(--color-text-strong); font-weight:600; font-variant-numeric:tabular-nums; }
+.picker { display:none; }
+.choices table { width:100%; border-collapse:collapse; color:var(--color-text-body); }
+.choices th { position:sticky; top:0; background:var(--color-surface-header); color:var(--color-text-secondary); font-size:.8125rem; font-weight:500; text-align:left; }
+.choices :is(td,th) { padding:.625rem 1rem; border-top:1px solid var(--color-border-subtle); line-height:1.5; overflow-wrap:anywhere; vertical-align:top; }
+.choices :is(td,th):first-child { width:5.5rem; padding-right:0; }
+.choices td button { width:100%; color:var(--color-primary); text-align:left; cursor:pointer; }
+.choices td button:hover { text-decoration:underline; text-underline-offset:.2em; }
+.choices td button[aria-pressed=true] { color:var(--color-text-strong); font-weight:600; }
+.choices small { display:block; color:var(--color-text-secondary); font-family:var(--font-data); font-size:.75rem; font-weight:400; }
+.choices tbody tr { transition:background-color var(--duration-fast); }
+.choices tbody tr:hover { background:var(--color-surface-hover); }
+.choices tbody .current { background:var(--color-surface-selected); }
+.choices .current td:first-child { box-shadow:inset 2px 0 var(--color-primary); }
+.choices .work-empty button { color:var(--color-primary); font-weight:550; cursor:pointer; }
+
+.state { grid-column:1/-1; padding:2.5rem 1rem; color:var(--color-text-secondary); font-size:.875rem; line-height:1.7; text-align:center; }
+.publication:not(.sheet) > .state,.choose { border:1px solid var(--color-border); border-radius:var(--radius-md); background:var(--color-bg); }
+.state h2 { color:var(--color-text-strong); font-size:1.125rem; font-weight:600; }
+.state[role=alert] p { color:var(--color-danger); }
+.state button { min-height:var(--control-height); margin-top:.75rem; padding:0 .875rem; border:1px solid var(--color-border-strong); border-radius:var(--radius-sm); background:var(--color-bg); color:var(--color-primary); font-weight:550; cursor:pointer; }
+.state button:hover { border-color:var(--color-border-hover); background:var(--color-surface-hover); }
+
 @media(max-width:960px) {
-  .split {grid-template-columns:minmax(0,1fr)}
-  .choices table,.publication h2.selected {display:none}
-  .picker {display:block;position:relative;padding:.65rem 2rem .65rem 1rem;border-top:1px solid var(--color-border);font-size:.9rem;overflow-wrap:anywhere;text-wrap:pretty}
-  .picker::after {content:'';position:absolute;right:1rem;top:calc(50% - .3rem);width:.45rem;height:.45rem;border:solid currentColor;border-width:0 1.5px 1.5px 0;transform:rotate(45deg);pointer-events:none}
-  .picker:focus-within {outline:2px solid var(--color-primary);outline-offset:-2px}
-  .picker select {position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer}
+  .split { grid-template-columns:minmax(0,1fr); }
+  .choices { max-height:none; overflow:visible; }
+  .choices table { display:none; }
+  .picker { position:relative; display:block; padding:.625rem 2.25rem .625rem 1rem; border-top:1px solid var(--color-border-subtle); color:var(--color-text-primary); }
+  .picker > span { display:block; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; line-height:1.5rem; }
+  .picker::after { content:''; position:absolute; right:1rem; top:calc(50% - .3rem); width:.45rem; height:.45rem; border:solid var(--color-text-tertiary); border-width:0 1.5px 1.5px 0; transform:rotate(45deg); pointer-events:none; }
+  .picker:focus-within { outline:2px solid var(--color-focus); outline-offset:-2px; }
+  .picker select { position:absolute; inset:0; width:100%; height:100%; opacity:0; cursor:pointer; }
 }
-.empty { padding: 3rem; border: 1px dashed #cbd4dc; background: white; text-align: center; }
-.empty h2 { font-family: var(--font-display); }
-.empty p { color: #6c7983; font-size: .75rem; }
 </style>

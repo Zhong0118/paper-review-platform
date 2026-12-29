@@ -68,7 +68,6 @@ defineExpose({ focusField })
   <div ref="root" class="material-editor" :class="{ live: pendingUploads }">
     <section class="material-editor__section">
       <header>
-        <span>01</span>
         <h2>论文基本信息</h2>
       </header>
       <div class="material-editor__form">
@@ -113,7 +112,6 @@ defineExpose({ focusField })
 
     <section class="material-editor__section">
       <header>
-        <span>02</span>
         <h2>论文材料</h2>
         <slot name="file-actions" />
       </header>
@@ -153,36 +151,33 @@ defineExpose({ focusField })
 </template>
 
 <style scoped>
-.anonymous-hint { margin:.5rem 0 0; color:#53677b; font-size:.82rem }
 .material-editor {
   display: grid;
   gap: 1rem;
 }
 
 .material-editor__section {
-  border: 1px solid #dce3e9;
-  background: white;
+  min-width: 0;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-bg);
 }
 
 .material-editor__section > header {
   display: flex;
-  gap: 0.75rem;
+  flex-wrap: wrap;
+  gap: 0.25rem 0.75rem;
   align-items: center;
-  padding: 0.875rem 1rem;
-  border-bottom: 1px solid #e5eaee;
-}
-
-.material-editor__section > header span {
-  color: #5b6b7a;
-  font-family: var(--font-data);
-  font-size: 0.6875rem;
+  min-height: 3rem;
+  padding: 0.5rem 1rem;
+  border-bottom: 1px solid var(--color-border);
 }
 
 .material-editor__section h2 {
   margin: 0;
-  color: #263744;
-  font-family: var(--font-display);
+  color: var(--color-text-strong);
   font-size: 1rem;
+  font-weight: 600;
 }
 
 .material-editor__form,
@@ -193,61 +188,104 @@ defineExpose({ focusField })
   padding: 1rem;
 }
 
+.material-editor__files {
+  gap: 0.75rem 1rem;
+}
+
 .material-editor__wide {
   grid-column: 1 / -1;
 }
 
-.material-editor__form label,
-.material-editor__form label span {
+.material-editor__form label {
   display: grid;
   gap: 0.375rem;
+  min-width: 0;
 }
 
 .material-editor__form label span {
-  color: #4a5965;
-  font-size: 0.75rem;
-  font-weight: 650;
+  color: var(--color-text-body);
+  font-size: 0.875rem;
+  font-weight: 550;
 }
 
-.material-editor__form input,
-.material-editor__form textarea {
-  padding: 0.65rem 0.75rem;
-  border: 1px solid #cbd4dc;
-  border-radius: 0.375rem;
-  background: #fbfcfe;
-  color: #293946;
-  font: inherit;
+.material-editor__wide :is(input, textarea) {
+  min-width: 0;
+  min-height: 2.625rem;
+  padding: 0.5rem 0.75rem;
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--color-bg);
+  color: var(--color-text-primary);
+  font-size: 0.875rem;
+  line-height: 1.7;
+  transition: border-color var(--duration-fast);
+}
+
+.material-editor__wide :is(input, textarea):hover {
+  border-color: var(--color-border-hover);
+}
+
+.material-editor__wide :is(input, textarea):focus-visible {
+  border-color: var(--color-focus);
+  outline-offset: 0;
 }
 
 .material-editor__form textarea {
   resize: vertical;
 }
 
-.material-editor__form [data-validation-error] { color:var(--color-danger); font-size:.8125rem; }
-.material-editor__form [aria-invalid="true"] { border-color:var(--color-danger); }
-.material-editor__inspection { min-width:0; overflow-wrap:anywhere; }
-.material-editor__inspection :deep([data-run-sensitive]) { flex:none; font-size:.875rem; }
-.material-editor__inspection :deep([role="alert"]) { color:var(--color-danger); font-size:.8125rem; }
-.live .material-editor__section { border-radius:.4rem; min-width:0; }
-.live .material-editor__section > header { flex-wrap:wrap; }
-.live .material-editor__section h2 { font-family:var(--font-body); font-weight:600; }
-.live .material-editor__form label span { font-size:.85rem; }
-.live .material-editor__form :is(label,input,textarea) { min-width:0; }
-@media (min-width: 1100px) {
-  .material-editor.live { grid-template-columns:minmax(0,3fr) minmax(24rem,2fr); align-items:start; }
-  .live .material-editor__files { grid-template-columns:minmax(0,1fr); }
-  .material-editor.live:has(.material-editor__inspection):not(:has(.pdf-preview, .finding-group)) {
-    grid-template-rows:auto 1fr;
-  }
-  .material-editor.live:has(.material-editor__inspection):not(:has(.pdf-preview, .finding-group)) > .material-editor__section:first-child {
-    grid-row:span 2;
-  }
-  .material-editor__inspection:has(.pdf-preview, .finding-group) { grid-column:1/-1; }
+.material-editor__form [data-validation-error] {
+  color: var(--color-danger);
+  font-size: 0.8125rem;
 }
+
+.material-editor__wide [aria-invalid='true'] {
+  border-color: var(--color-danger);
+}
+
+.anonymous-hint {
+  margin: 0.5rem 0 0;
+  color: var(--color-text-secondary);
+  font-size: 0.8125rem;
+}
+
+.material-editor__inspection {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.material-editor__inspection :deep([role='alert']) {
+  color: var(--color-danger);
+  font-size: 0.8125rem;
+}
+
+@media (min-width: 1100px) {
+  .material-editor.live {
+    grid-template-columns: minmax(0, 3fr) minmax(24rem, 2fr);
+    align-items: start;
+  }
+
+  .live .material-editor__files {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .material-editor.live:has(.material-editor__inspection):not(:has(.pdf-preview, .finding-group)) {
+    grid-template-rows: auto 1fr;
+  }
+
+  .material-editor.live:has(.material-editor__inspection):not(:has(.pdf-preview, .finding-group)) > .material-editor__section:first-child {
+    grid-row: span 2;
+  }
+
+  .material-editor__inspection:has(.pdf-preview, .finding-group) {
+    grid-column: 1 / -1;
+  }
+}
+
 @media (max-width: 760px) {
   .material-editor__form,
   .material-editor__files {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
 }
 </style>

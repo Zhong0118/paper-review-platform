@@ -162,7 +162,7 @@ async function close(){
  </fieldset>
  <Transition name="pdf"><p v-if="error" role="alert">{{error}}</p></Transition>
  <p v-if="paused" role="alert">暂时无法核对草稿，已暂停预览。<button type="button" @click="emit('retry')">重新核对</button></p>
- <button v-else-if="!ready" data-generate-pdf type="button" :disabled="busy || !sources.length" @click="generate">{{busy?'正在处理…':'生成并预览'}}</button>
+ <button v-else-if="!ready" class="primary" data-generate-pdf type="button" :disabled="busy || !sources.length" @click="generate">{{busy?'正在处理…':'生成并预览'}}</button>
  <Transition name="pdf"><section v-if="ready" v-show="!paused" class="product">
   <p ref="previewHeading" tabindex="-1">{{operations[operation].label}} · 已生成 {{ready.page_count}} 页，尚未替换材料</p>
   <details>
@@ -172,16 +172,59 @@ async function close(){
   <iframe v-if="preview" :src="preview" title="待确认 PDF 成品" />
   <button v-else data-retry-preview type="button" :disabled="busy" @click="retryPreview">{{busy?'正在加载预览…':'重试预览'}}</button>
   <p>处理 PDF 不会自动删除身份信息。应用后请重新检测匿名版。</p>
-  <button data-apply-pdf type="button" :disabled="busy||!preview" @click="apply">确认应用到{{purpose==='anonymous'?'匿名版论文':'原始论文'}}</button>
+  <button class="primary" data-apply-pdf type="button" :disabled="busy||!preview" @click="apply">确认应用到{{purpose==='anonymous'?'匿名版论文':'原始论文'}}</button>
  </section></Transition>
 </dialog>
 </template>
 <style scoped>
-dialog{margin:auto;border:1px solid #d6e0ea;border-radius:.7rem;width:min(900px,92vw);max-height:90vh;padding:1.4rem;color:#213649;background:white;animation:enter .2s ease}dialog::backdrop{background:#13253966;backdrop-filter:blur(3px)}header,.choices,.source-actions{display:flex;align-items:center;justify-content:space-between;gap:.6rem}h2{font-size:1.15rem;margin:0}p{font-size:.82rem;color:#5b6d7d;line-height:1.7}fieldset{min-width:0;border:0;padding:0;margin:1rem 0}label{display:grid;gap:.4rem;font-size:.85rem}.choices>label{flex:1}input,select{padding:.55rem;border:1px solid #b9cbdc;border-radius:.3rem;background:white;color:#263b50;min-width:0}.sources{display:grid;gap:.6rem;margin:1rem 0}.sources:empty{margin:.65rem 0}fieldset>p{margin-top:.55rem}.source{border:1px solid #dbe4ed;background:#f7faff;padding:.7rem;display:grid;grid-template-columns:1fr 1fr auto;align-items:center;gap:.8rem}.source span{overflow-wrap:anywhere;font-size:.85rem}[role=status]{color:inherit;overflow-wrap:anywhere;margin-top:1rem}button{display:inline-flex;align-items:center;justify-content:center;gap:.4rem;border:1px solid #b6cce0;background:#f0f6fe;color:#18568b;border-radius:.35rem;padding:.55rem .8rem;cursor:pointer;transition:background .15s,transform .15s}button:hover:not(:disabled){background:#dfedfc;transform:translateY(-1px)}button:active:not(:disabled){transform:scale(.97)}svg{width:1rem;height:1rem;flex-shrink:0}button:disabled{opacity:.5;cursor:default}iframe{width:100%;height:52vh;border:1px solid #c5d5e4}.product{display:grid;gap:.5rem}[role=alert]{color:#a32631}.pdf-enter-active,.pdf-leave-active,.pdf-move{transition:opacity .18s,transform .18s}.pdf-enter-from,.pdf-leave-to{opacity:0;transform:translateY(5px)}@keyframes enter{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}@media(max-width:650px){.choices{display:grid}.source{grid-template-columns:1fr}.source-actions{justify-content:flex-start}}@media(prefers-reduced-motion:reduce){*,.pdf-enter-active,.pdf-leave-active,.pdf-move{animation:none;transition:none}}
-.product {padding-top:.65rem;min-width:0}
-.product iframe {height:clamp(9rem,90dvh - 18rem,54dvh)}
-.product details {font-size:.85rem;overflow-wrap:anywhere}
-.product summary {cursor:pointer;color:var(--color-primary)}
-.product button[data-apply-pdf] {background:var(--color-primary);color:white;justify-content:center;border-color:var(--color-primary)}
-@media(max-width:650px){.choices{grid-template-columns:minmax(0,1fr)}input,select{font-size:1rem}}
+dialog { margin:auto; width:min(56rem,92vw); max-height:92dvh; overflow:auto; padding:1.25rem 1.5rem; border:0; border-radius:var(--radius-md); background:var(--color-bg); box-shadow:var(--shadow-lg); color:var(--color-text-body); font-size:.875rem; animation:enter var(--duration-base) var(--ease-standard); }
+dialog::backdrop { background:var(--color-overlay); }
+header,.source-actions { display:flex; align-items:center; justify-content:space-between; gap:.5rem; }
+h2 { margin:0; color:var(--color-text-strong); font-size:1.125rem; font-weight:600; }
+p { margin:0; color:var(--color-text-secondary); line-height:1.65; }
+fieldset { min-width:0; margin:1rem 0; padding:0; border:0; }
+fieldset > p { margin-top:.75rem; }
+fieldset > button { margin-bottom:.125rem; }
+.choices { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:1rem; }
+label { display:grid; gap:.375rem; min-width:0; color:var(--color-text-body); font-weight:550; }
+input,select { min-width:0; height:2.5rem; padding:0 .75rem; border:1px solid var(--color-border-strong); border-radius:var(--radius-sm); background:var(--color-bg); color:var(--color-text-primary); font-size:.875rem; font-weight:400; font-variant-numeric:tabular-nums; transition:border-color var(--duration-fast); }
+:is(input,select):hover:enabled { border-color:var(--color-border-hover); }
+:is(input,select):focus-visible { border-color:var(--color-focus); outline-offset:0; }
+input::placeholder { color:var(--color-text-tertiary); opacity:1; }
+.sources { margin:.75rem 0; }
+.source { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr) auto; align-items:end; gap:.75rem 1rem; padding:.75rem 0; border-top:1px solid var(--color-border-subtle); }
+.source:last-child { border-bottom:1px solid var(--color-border-subtle); }
+.source > span { align-self:center; color:var(--color-text-strong); overflow-wrap:anywhere; }
+
+button { display:inline-flex; align-items:center; justify-content:center; gap:.375rem; min-height:var(--control-height); padding:0 .875rem; border:1px solid var(--color-border-strong); border-radius:var(--radius-sm); background:var(--color-bg); color:var(--color-primary); font-weight:550; cursor:pointer; transition:color var(--duration-fast),background-color var(--duration-fast),border-color var(--duration-fast); }
+button:hover:enabled { border-color:var(--color-border-hover); background:var(--color-surface-hover); }
+button:disabled { opacity:.55; cursor:default; }
+button.primary { display:flex; min-height:2.5rem; margin-left:auto; border-color:var(--color-primary); background:var(--color-primary); color:var(--color-text-inverse); }
+button.primary:hover:enabled { border-color:var(--color-primary-hover); background:var(--color-primary-hover); }
+header button { width:2.5rem; height:2.5rem; padding:0; border-color:transparent; color:var(--color-text-secondary); }
+.source-actions button { width:2.5rem; min-height:2.5rem; padding:0; color:var(--color-text-secondary); }
+svg { width:1rem; height:1rem; flex:none; }
+
+[role=status] { padding:.625rem .75rem; border:1px solid var(--color-status-warning-border); border-radius:var(--radius-sm); background:var(--color-status-warning-bg); color:var(--color-status-warning-fg); overflow-wrap:anywhere; }
+[role=alert] { margin-block:.75rem; color:var(--color-danger); }
+
+.product { display:grid; gap:.625rem; min-width:0; padding-top:.5rem; }
+.product > p:first-child { color:var(--color-text-strong); font-weight:600; }
+.product details { overflow-wrap:anywhere; }
+.product summary { width:fit-content; color:var(--color-primary); cursor:pointer; }
+.product iframe { width:100%; height:clamp(9rem,90dvh - 18rem,54dvh); border:1px solid var(--color-border); border-radius:var(--radius-sm); background:var(--color-page); }
+
+.pdf-enter-active,.pdf-leave-active,.pdf-move { transition:opacity var(--duration-fast),transform var(--duration-fast); }
+.pdf-enter-from,.pdf-leave-to { opacity:0; transform:translateY(4px); }
+@keyframes enter { from { opacity:0; transform:translateY(8px); } to { opacity:1; transform:none; } }
+@media(max-width:650px) {
+  dialog { padding:1rem; }
+  .choices { grid-template-columns:minmax(0,1fr); }
+  .source { grid-template-columns:minmax(0,1fr) auto; }
+  .source label { grid-area:2/1/3/3; }
+  input,select { font-size:1rem; }
+  button { min-height:2.5rem; }
+  button.primary { width:100%; }
+}
+@media(prefers-reduced-motion:reduce) { *,.pdf-enter-active,.pdf-leave-active,.pdf-move { animation:none; transition:none; } }
 </style>

@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { ref, useId } from 'vue'
+import { Close } from '@element-plus/icons-vue'
 
 const props = defineProps<{ modelValue: string[]; error?: string }>()
 const emit = defineEmits<{ 'update:modelValue': [value: string[]] }>()
@@ -43,7 +44,7 @@ function removeKeyword(keyword: string) {
           :data-remove-keyword="keyword"
           @click="removeKeyword(keyword)"
         >
-          ×
+          <Close aria-hidden="true" />
         </button>
       </span>
       <input
@@ -70,9 +71,9 @@ function removeKeyword(keyword: string) {
 }
 
 .keyword-input > label {
-  color: #4a5965;
-  font-size: 0.8125rem;
-  font-weight: 650;
+  color: var(--color-text-body);
+  font-size: 0.875rem;
+  font-weight: 550;
   line-height: 1.5;
 }
 
@@ -83,46 +84,56 @@ function removeKeyword(keyword: string) {
   flex-wrap: wrap;
   gap: 0.375rem;
   align-items: center;
-  padding: 0.375rem;
-  border: 1px solid #cbd4dc;
-  border-radius: 0.375rem;
-  background: #fbfcfe;
+  padding: 0.3125rem 0.375rem;
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--color-bg);
+  transition: border-color var(--duration-fast);
+}
+
+.keyword-input__box:hover {
+  border-color: var(--color-border-hover);
 }
 
 .keyword-input__box:focus-within {
-  outline: 2px solid var(--color-primary);
-  outline-offset: 2px;
+  border-color: var(--color-focus);
+  outline: 2px solid var(--color-focus);
 }
 
 .keyword-tag {
   display: inline-flex;
   max-width: 100%;
-  overflow-wrap: anywhere;
   min-height: 1.75rem;
   align-items: center;
-  gap: 0.25rem;
-  padding: 0.125rem 0.375rem 0.125rem 0.5rem;
-  border: 1px solid #bfd0e1;
-  border-radius: 999px;
-  background: #e8f0f9;
-  color: #123d6b;
-  font-size: 0.75rem;
+  gap: 0.125rem;
+  padding: 0 0.125rem 0 0.5rem;
+  border: 1px solid var(--color-status-primary-border);
+  border-radius: var(--radius-xs);
+  background: var(--color-status-primary-bg);
+  color: var(--color-status-primary-fg);
+  font-size: 0.8125rem;
+  overflow-wrap: anywhere;
 }
 
 .keyword-tag button {
+  display: grid;
+  width: 1.5rem;
+  height: 1.5rem;
   flex: none;
-  width: 1.25rem;
-  height: 1.25rem;
-  padding: 0;
-  border: 0;
-  border-radius: 50%;
-  background: transparent;
-  color: #536c83;
+  place-items: center;
+  border-radius: var(--radius-xs);
+  color: inherit;
   cursor: pointer;
+  transition: background-color var(--duration-fast);
 }
 
 .keyword-tag button:hover {
-  background: #cfdeec;
+  background: var(--color-primary-border);
+}
+
+.keyword-tag svg {
+  width: 0.75rem;
+  height: 0.75rem;
 }
 
 .keyword-input input {
@@ -133,6 +144,13 @@ function removeKeyword(keyword: string) {
   border: 0;
   outline: 0;
   background: transparent;
+  color: var(--color-text-primary);
+  font-size: 0.875rem;
+}
+
+.keyword-input input::placeholder {
+  color: var(--color-text-tertiary);
+  opacity: 1;
 }
 
 .keyword-input small {
@@ -145,7 +163,7 @@ function removeKeyword(keyword: string) {
   color: var(--color-danger);
 }
 
-.keyword-input__box:has([aria-invalid="true"]) {
+.keyword-input__box:has([aria-invalid='true']) {
   border-color: var(--color-danger);
 }
 </style>

@@ -76,7 +76,7 @@ const previewKind = ref<'anonymous' | 'original'>()
 const preview = computed(() => previewKind.value === 'original' ? original.value : previewKind.value && file.value)
 const controls = ref<InstanceType<typeof ManuscriptControls>>()
 const reader = ref<InstanceType<typeof ManuscriptPage>>()
-const panel = ref<HTMLElement>()
+const panel = ref<HTMLElement>(), panelRoot = ref<HTMLElement>()
 const page = ref(1), pages = ref(0), zoom = ref(0), fit = ref(0), fitWidth = ref(true)
 let returnTo: HTMLElement | undefined
 function clearPreview() {
@@ -96,6 +96,13 @@ watch(() => [props.detail,props.school,props.invalidated,auth.sessionVersion,aut
   selection.value = []
 }, {deep:true,flush:'sync'})
 watch(canRedact, () => { selection.value = [] })
+defineExpose({ selectedCount: computed(() => selection.value.length) })
+function clearSelection() {
+  const first = selection.value[0]
+  selection.value = []
+  // 「取消勾选」随即消失，焦点退回第一处勾选项。
+  nextTick(() => panelRoot.value?.querySelector<HTMLElement>(`[data-redact-index="${first}"]`)?.focus())
+}
 function openHit(index: number) {
   const target = hits.value[index]?.page_number
   if (target) jump(target, index)
@@ -127,7 +134,7 @@ function openPdf(kind: 'anonymous' | 'original', target = previewKind.value ? pa
 }
 </script>
 <template>
-<section class="sensitive-panel" aria-label="匿名材料检测" data-sensitive-report>
+<section ref="panelRoot" class="sensitive-panel" aria-label="匿名材料检测" data-sensitive-report>
   <header><div><h2>匿名材料检测</h2><p v-if="!externalReader">页码按 PDF 物理顺序从 1 开始，与正文印刷页码可能不同。</p></div>
     <button v-if="school ? detail.stage === 'PREPARING' : detail.stage === 'DRAFT'" type="button" data-run-sensitive :disabled="busy || disabled" @click="$emit('check')">{{busy ? '正在检测…' : school ? '重新检测匿名版' : '保存并检测匿名版'}}</button>
   </header>
@@ -176,9 +183,11 @@ function openPdf(kind: 'anonymous' | 'original', target = previewKind.value ? pa
       <p v-if="canRedact && file?.requires_reupload_for_transform && hits.length">
         当前匿名版沿用旧稿，请重新上传并检测后再替换。
       </p>
-      <div v-if="eligible.size" class="redact-tools">
-        <span>勾选要替换的词，同页同词一并处理{{ selection.length >= 50 ? '，一次最多选 50 项' : '' }}</span>
-        <button type="button" data-redact-preview :disabled="busy || disabled || !selection.length"
+      <div v-if="eligible.size" class="redact-tools" :class="{ active:selection.length }">
+        <span v-if="selection.length" role="status">已勾选 {{ selection.length }} 处{{ selection.length >= 50 ? '，一次最多选 50 项' : '' }}</span>
+        <span v-else>勾选要替换的词，同页同词一并处理</span>
+        <button v-if="selection.length" type="button" data-clear-redact :disabled="busy || disabled" @click="clearSelection">取消勾选</button>
+        <button type="button" class="primary" data-redact-preview :disabled="busy || disabled || !selection.length"
           @click="emit('redact', [...selection])">预览替换{{ selection.length ? '（'+selection.length+'）' : '' }}</button>
       </div>
       <p v-if="canRedact && (source?.uncertain || groups.some(g => g.page === null))">
@@ -275,7 +284,7 @@ li > :is(.context,.excerpt,small) { flex:1 0 100%; min-width:0; margin:0; }
 .context { white-space:pre-wrap; overflow-wrap:anywhere; color:var(--color-text-body); }
 .finding-group :deep(mark) { padding:0 .1em; border-radius:2px; color:inherit; background:var(--color-status-warning-border); }
 .finding-group label { cursor:pointer; }
-.finding-group label input { width:1rem; height:1rem; margin-right:.5rem; accent-color:var(--color-primary); vertical-align:middle; }
+.finding-group label input { scroll-margin-block:5rem 9rem; width:1rem; height:1rem; margin-right:.5rem; accent-color:var(--color-primary); vertical-align:middle; }
 .sensitive-panel [aria-current=true] { border-color:var(--color-primary); }
 .excerpt { line-height:1.55; }
 .excerpt summary { cursor:pointer; color:var(--color-text-body); list-style:none; }
@@ -292,9 +301,15 @@ li > :is(.context,.excerpt,small) { flex:1 0 100%; min-width:0; margin:0; }
 .pdf-preview nav button { flex:none; }
 .reader-tools,.redact-tools { display:flex; align-items:center; flex-wrap:wrap; justify-content:space-between; gap:.375rem; margin-block:.5rem; }
 .reader-body { display:grid; grid-template-rows:auto minmax(0,1fr); height:clamp(18rem,60vh,48rem); border:1px solid var(--color-border); border-radius:var(--radius-sm); background:var(--color-page); }
-.redact-tools { color:var(--color-text-secondary); font-size:.8125rem; }
-.redact-tools button:enabled { color:var(--color-text-inverse); background:var(--color-primary); border-color:var(--color-primary); }
-.redact-tools button:hover:enabled { background:var(--color-primary-hover); border-color:var(--color-primary-hover); }
+
+/* 勾选后吸附在命中列表顶部，核对后面的命中时仍可直接预览 */
+.redact-tools { gap:.375rem .5rem; color:var(--color-text-secondary); font-size:.8125rem; font-variant-numeric:tabular-nums; }
+.redact-tools > span { flex:1; }
+.redact-tools.active { position:sticky; top:.5rem; z-index:2; padding:.5rem .5rem .5rem .75rem; border:1px solid var(--color-primary-border); border-radius:var(--radius-sm); background:var(--color-primary-50); color:var(--color-text-strong); box-shadow:var(--shadow-sm); }
+.redact-tools [data-clear-redact] { border-color:transparent; background:none; }
+.redact-tools .primary:enabled { color:var(--color-text-inverse); background:var(--color-primary); border-color:var(--color-primary); }
+.redact-tools .primary:hover:enabled { background:var(--color-primary-hover); border-color:var(--color-primary-hover); }
+.redact-tools .primary:active:enabled { background:var(--color-primary-active); border-color:var(--color-primary-active); }
 @media(min-width:850px) {
   .review-layout.split { display:grid; grid-template-columns:minmax(0,2fr) minmax(0,3fr); gap:1rem; }
   .pdf-preview { position:sticky; top:1rem; align-self:start; }

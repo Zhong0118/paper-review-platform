@@ -32,34 +32,46 @@ defineProps<{
   flex-wrap: wrap;
   align-items: center;
   gap: 0.5rem 0.75rem;
-  padding: 1rem;
+  padding: 0.75rem 1rem;
   border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
   background: var(--color-bg);
 }
 
 .eligibility svg {
   width: 1.25rem;
-  color: var(--color-primary);
+  height: 1.25rem;
+  flex: none;
+  color: var(--color-info);
+}
+
+.eligibility[data-eligible='true'] svg {
+  color: var(--color-success);
 }
 
 .eligibility div {
   flex: 1 1 14rem;
+  min-width: 0;
 }
 
 .eligibility h2 {
   margin: 0;
-  color: var(--color-text-primary);
-  font-size: 1rem;
+  color: var(--color-text-strong);
+  font-size: 0.9375rem;
+  font-weight: 600;
+  line-height: 1.5;
 }
 
 .eligibility p {
-  margin: 0.25rem 0 0;
+  margin: 0.125rem 0 0;
   color: var(--color-text-secondary);
   font-size: 0.875rem;
+  line-height: 1.6;
 }
 
 .eligibility .batch {
   margin: 0;
+  font-variant-numeric: tabular-nums;
   overflow-wrap: anywhere;
 }
 </style>

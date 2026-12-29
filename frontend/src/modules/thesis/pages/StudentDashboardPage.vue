@@ -598,6 +598,7 @@ onBeforeUnmount(() => { listGeneration++ })
             </button>
             <button
               v-else
+              class="is-primary"
               type="button"
               data-action="confirm-withdrawal"
               :disabled="actionPending || !withdrawalReason.trim()"
@@ -623,89 +624,81 @@ onBeforeUnmount(() => { listGeneration++ })
   display: grid;
   min-width: 0;
   gap: 1rem;
-  grid-template-columns:minmax(0,1fr);
+  grid-template-columns: minmax(0, 1fr);
 }
 
-.student-dashboard :deep(.eligibility[data-eligible=true]) {
-  padding:0; border:0; background:transparent; justify-content:flex-start;
+/* 已取得资格时只作一行提示，不与论文列表争主次 */
+.student-dashboard :deep(.eligibility[data-eligible='true']) {
+  justify-content: flex-start;
+  padding: 0;
+  border: 0;
+  background: none;
 }
-.student-dashboard :deep(.eligibility[data-eligible=true] div) { flex:0 1 auto }
-.student-dashboard :deep(.eligibility[data-eligible=true] h2) { font-size:.875rem; color:#32644f }
-.student-dashboard :deep(.eligibility[data-eligible=true] svg) { width:1rem; color:#32644f }
-[data-action=refresh-eligibility] {
-  min-height: 2.35rem;
-  padding: 0 .75rem;
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-sm);
-  color: var(--color-primary);
-  font-size: .875rem;
-  cursor: pointer;
-}
+.student-dashboard :deep(.eligibility[data-eligible='true'] div) { flex: 0 1 auto; }
+.student-dashboard :deep(.eligibility[data-eligible='true'] h2) { color: var(--color-success); font-size: 0.875rem; }
+.student-dashboard :deep(.eligibility[data-eligible='true'] svg) { width: 1rem; height: 1rem; }
+
+[data-action='refresh-eligibility'],
 .existing-paper button,
-.workspace-error button,
-.action-dialog button {
-  min-height: 2.5rem;
-  padding: 0.5rem 0.875rem;
-  border: 1px solid var(--color-primary);
+.workspace-error button {
+  min-height: var(--control-height);
+  padding: 0 0.875rem;
+  border: 1px solid var(--color-border-strong);
   border-radius: var(--radius-sm);
-  background: var(--color-primary);
-  color: var(--color-bg);
-  font-weight: 700;
+  background: var(--color-bg);
+  color: var(--color-primary);
+  font-size: 0.875rem;
+  font-weight: 550;
   cursor: pointer;
+  transition: border-color var(--duration-fast), background-color var(--duration-fast);
 }
-
-.action-dialog button:disabled {
-  border-color: var(--color-border);
-  background: var(--color-fill);
-  color: var(--color-text-disabled);
-  cursor: not-allowed;
+:is([data-action='refresh-eligibility'], .existing-paper button, .workspace-error button):hover:enabled {
+  border-color: var(--color-border-hover);
+  background: var(--color-surface-hover);
 }
+[data-action='refresh-eligibility']:disabled { color: var(--color-text-disabled); cursor: default; }
 
 .eligibility-note,
 .workspace-feedback,
 .workspace-error,
-.workspace-loading {
+.workspace-loading,
+.existing-paper {
   margin: 0;
-  padding: 0.875rem 1rem;
+  padding: 0.75rem 1rem;
   border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
   background: var(--color-bg);
   color: var(--color-text-secondary);
+  font-size: 0.875rem;
+  line-height: 1.6;
 }
+.workspace-loading { padding-block: 2.5rem; text-align: center; }
 
 .eligibility-note,
 .workspace-error {
-  border-color: var(--color-danger);
-  color: var(--color-danger);
+  border-color: var(--color-status-danger-border);
+  background: var(--color-status-danger-bg);
+  color: var(--color-status-danger-fg);
 }
 
 .workspace-feedback {
-  border-left: 3px solid var(--color-info);
+  border-color: var(--color-status-info-border);
+  background: var(--color-status-info-bg);
+  color: var(--color-status-info-fg);
 }
 
-.existing-paper {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: .75rem;
-  padding: 1rem;
-  font-size: .875rem;
-  background: var(--color-bg);
-  border: 1px solid var(--color-border);
-}
-.existing-paper > div { flex: 1 1 12rem; overflow-wrap: anywhere }
-.existing-paper p { margin: .25rem 0 0; color: var(--color-text-secondary) }
-
+.existing-paper,
 .workspace-error {
   display: flex;
-  gap: 1rem;
+  flex-wrap: wrap;
+  gap: 0.5rem 1rem;
   align-items: center;
   justify-content: space-between;
 }
-
-.workspace-error p {
-  margin: 0;
-}
+.existing-paper > div { flex: 1 1 12rem; overflow-wrap: anywhere; }
+.existing-paper strong { color: var(--color-text-strong); font-weight: 600; }
+.existing-paper p,
+.workspace-error p { margin: 0; }
 
 .workspace-empty {
   display: grid;
@@ -714,66 +707,38 @@ onBeforeUnmount(() => { listGeneration++ })
   align-content: center;
   gap: 0.5rem;
   padding: 2rem;
-  border: 1px dashed var(--color-border);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
   background: var(--color-bg);
   text-align: center;
 }
-
-.workspace-empty > span {
-  display: grid;
-  width: 3rem;
-  height: 3rem;
-  place-items: center;
-  border: 1px solid var(--color-blind-rail);
-  border-radius: 50%;
-  color: var(--color-blind-rail);
-  font-family: var(--font-display);
-}
-
-.workspace-empty h2,
-.workspace-empty p {
-  margin: 0;
-}
-
-.workspace-empty h2,
-.thesis-list h2 {
-  font-family: var(--font-display);
-}
-
-.workspace-empty p {
-  color: var(--color-text-secondary);
-  font-size: 0.8125rem;
-}
+.workspace-empty > span { display: none; }
+.workspace-empty h2 { margin: 0; font-size: 1rem; font-weight: 600; }
+.workspace-empty p { margin: 0; color: var(--color-text-secondary); font-size: 0.875rem; }
 
 .no-matches {
-  padding: 1.5rem 0;
-  text-align: center;
+  margin: 0;
+  padding: 2.5rem 1rem;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-bg);
   color: var(--color-text-secondary);
+  font-size: 0.875rem;
+  text-align: center;
 }
-.no-matches button {
-  padding: 0.5rem;
-  color: var(--color-primary);
-  cursor: pointer;
-}
+.no-matches button { min-height: 2rem; padding: 0 0.5rem; color: var(--color-primary); cursor: pointer; }
+.no-matches button:hover { text-decoration: underline; text-underline-offset: 0.2em; }
 
+.thesis-list { min-width: 0; }
 .thesis-list > header {
   display: flex;
-  align-items: center;
+  align-items: baseline;
   justify-content: space-between;
+  gap: 1rem;
   margin-bottom: 0.625rem;
 }
-
-.thesis-list h2 {
-  margin: 0.15rem 0 0;
-  font-size: 1rem;
-}
-
-.thesis-list > header span,
-.thesis-list > header small {
-  color: var(--color-text-secondary);
-  font-family: var(--font-data);
-  font-size: 0.6875rem;
-}
+.thesis-list h2 { margin: 0; color: var(--color-text-strong); font-size: 1rem; font-weight: 600; }
+.thesis-list > header small { color: var(--color-text-secondary); font-size: 0.8125rem; font-variant-numeric: tabular-nums; }
 
 .dialog-backdrop {
   position: fixed;
@@ -782,71 +747,66 @@ onBeforeUnmount(() => { listGeneration++ })
   display: grid;
   place-items: center;
   padding: 1rem;
-  background: color-mix(in srgb, var(--color-primary-active) 50%, transparent);
+  background: var(--color-overlay);
 }
 
 .action-dialog {
   display: grid;
   width: min(28rem, 100%);
-  gap: 1rem;
-  padding: 1.25rem;
+  max-height: calc(100dvh - 2rem);
+  gap: 0.75rem;
+  overflow: auto;
+  padding: 1.25rem 1.5rem;
   border-radius: var(--radius-md);
   background: var(--color-bg);
-  box-shadow: var(--shadow-md);
-}
-
-.action-dialog h2,
-.action-dialog p {
-  margin: 0;
-}
-
-.action-dialog h2 {
-  font-family: var(--font-display);
-  font-size: 1.125rem;
-}
-
-.action-dialog p,
-.action-dialog label {
-  color: var(--color-text-secondary);
-  font-size: 0.8125rem;
+  box-shadow: var(--shadow-lg);
+  color: var(--color-text-body);
+  font-size: 0.875rem;
   line-height: 1.65;
+  overflow-wrap: anywhere;
 }
-
-.action-dialog label,
-.action-dialog label span {
-  display: grid;
-  gap: 0.35rem;
-}
-
+.action-dialog h2,
+.action-dialog p { margin: 0; }
+.action-dialog h2 { color: var(--color-text-strong); font-size: 1.125rem; font-weight: 600; }
+.action-dialog > strong { color: var(--color-text-strong); font-weight: 600; }
+.action-dialog label { display: grid; gap: 0.375rem; color: var(--color-text-body); font-weight: 550; }
 .action-dialog textarea {
   width: 100%;
-  padding: 0.625rem;
-  border: 1px solid var(--color-border);
+  padding: 0.5rem 0.75rem;
+  border: 1px solid var(--color-border-strong);
   border-radius: var(--radius-sm);
+  color: var(--color-text-primary);
+  font-weight: 400;
   resize: vertical;
 }
+.action-dialog textarea::placeholder { color: var(--color-text-tertiary); opacity: 1; }
+.action-dialog textarea:hover { border-color: var(--color-border-hover); }
+.action-dialog textarea:focus-visible { border-color: var(--color-focus); outline-offset: 0; }
 
-.action-dialog footer {
-  display: flex;
-  gap: 0.5rem;
-  justify-content: end;
-}
-
-.action-dialog footer button:first-child {
+.action-dialog footer { display: flex; gap: 0.5rem; justify-content: flex-end; margin-top: 0.5rem; }
+.action-dialog button {
+  min-height: var(--control-height);
+  padding: 0 1rem;
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-sm);
   background: var(--color-bg);
-  color: var(--color-primary);
+  color: var(--color-text-body);
+  font-weight: 550;
+  cursor: pointer;
+  transition: border-color var(--duration-fast), background-color var(--duration-fast);
 }
+.action-dialog button:hover:enabled { border-color: var(--color-border-hover); background: var(--color-surface-hover); }
+.action-dialog button:is(.is-primary, .is-danger) { border-color: transparent; color: var(--color-text-inverse); }
+.action-dialog .is-primary { background: var(--color-primary); }
+.action-dialog .is-primary:hover:enabled { background: var(--color-primary-hover); }
+.action-dialog .is-danger { background: var(--color-danger); }
+.action-dialog .is-danger:hover:enabled { background: var(--color-danger-hover); }
+.action-dialog button:disabled { opacity: 0.55; cursor: default; }
 
-.action-dialog button.is-danger {
-  border-color: var(--color-danger);
-  background: var(--color-danger);
-}
-
-@media (max-width: 480px) {
-  .workspace-error,
-  .action-dialog footer {
-    align-items: stretch;
-    flex-direction: column;
-  }
+@media (max-width: 640px) {
+  [data-action='refresh-eligibility'],
+  .existing-paper button,
+  .workspace-error button { min-height: 2.5rem; }
+  .action-dialog footer button { flex: 1; min-height: 2.5rem; }
 }
 </style>

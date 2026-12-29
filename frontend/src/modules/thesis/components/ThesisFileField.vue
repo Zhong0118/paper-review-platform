@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, useId, watch } from 'vue'
 
+import { Document } from '@element-plus/icons-vue'
 import type { ThesisFileMeta } from '@/demo/types'
 
 const props = withDefaults(
@@ -29,6 +30,11 @@ let validationRun = 0
 let validationTimer: number | undefined
 const selected = ref<ThesisFileMeta | null>(props.modelValue)
 const current = computed(() => selected.value)
+const state = computed(() => {
+  if (demoEnabled) return undefined
+  if (current.value) return props.pending ? { tone: 'warning', label: '待上传' } : { tone: 'success', label: '已上传' }
+  return { tone: 'neutral', label: props.cleared ? '已移出表单' : '未上传' }
+})
 const chooseLabel = computed(() => current.value ? '重新选择' : error.value ? '重新选择 PDF' : '选择 PDF')
 const hasAnonymousRisk = computed(
   () => props.purpose === 'EXPERT_REVIEW' && current.value?.validationStatus === 'REVIEW_REQUIRED',
@@ -114,9 +120,9 @@ onBeforeUnmount(cancelValidation)
   >
     <div class="file-field__heading">
       <div>
-        <strong>{{ label }}</strong>
+        <strong>{{ label }}<span v-if="state" class="file-field__state" :data-tone="state.tone">{{ state.label }}</span></strong>
         <small v-if="demoEnabled">仅支持 PDF；这里只保存文件元数据，不保存文件正文。</small>
-        <small v-else-if="!current">{{ cleared ? '服务器仍保留原文件' : '未上传 · 仅支持 PDF' }}</small>
+        <small v-else-if="!current">{{ cleared ? '服务器仍保留原文件' : '仅支持 PDF' }}</small>
       </div>
       <label class="file-field__choose">
         {{ chooseLabel }}
@@ -133,12 +139,12 @@ onBeforeUnmount(cancelValidation)
     <p v-if="displayedError" :id="errorId" class="file-field__error" data-validation-error role="alert">{{ displayedError }}</p>
 
     <div v-if="current" class="file-field__meta">
-      <span aria-hidden="true">PDF</span>
+      <Document aria-hidden="true" />
       <div>
         <b data-file-name :title="current.name">{{ current.name }}</b>
-        <small>
-          <template v-if="!demoEnabled">{{ pending ? '待上传' : '已上传' }}</template>
-          <template v-if="current.size > 0">{{ demoEnabled ? '' : ' · ' }}{{ current.size < 1024 ? current.size + ' B' : (current.size / 1024).toFixed(1) + ' KB' }}</template>
+        <small v-if="demoEnabled || pending || current.size > 0">
+          <template v-if="!demoEnabled && pending">保存草稿后上传</template>
+          <template v-if="current.size > 0">{{ demoEnabled || !pending ? '' : ' · ' }}{{ current.size < 1024 ? current.size + ' B' : (current.size / 1024).toFixed(1) + ' KB' }}</template>
           <template v-if="demoEnabled"> · {{ current.mimeType }}</template>
         </small>
       </div>
@@ -146,7 +152,8 @@ onBeforeUnmount(cancelValidation)
         {{ demoEnabled ? '删除' : pending ? '取消本次选择' : '仅从表单移除' }}
       </button>
     </div>
-    <div v-else-if="cleared" class="file-field__meta">
+    <div v-else-if="cleared" class="file-field__meta file-field__meta--cleared">
+      <Document aria-hidden="true" />
       <div><b :title="cleared.name">{{ cleared.name }}</b></div>
       <button type="button" data-action="restore-file" @click="resetSelection(cleared)">恢复使用</button>
     </div>
@@ -162,14 +169,14 @@ onBeforeUnmount(cancelValidation)
   display: grid;
   gap: 0.75rem;
   min-width: 0;
-  padding: 1rem;
-  border: 1px solid #d7e0e7;
-  background: #fbfcfd;
+  padding: 0.875rem 1rem;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  background: var(--color-paper);
 }
 
 .file-field--warning {
-  border-color: #d7a84b;
-  background: #fffaf0;
+  border-color: var(--color-status-warning-border);
 }
 
 .file-field__heading,
@@ -183,29 +190,74 @@ onBeforeUnmount(cancelValidation)
 .file-field__heading div,
 .file-field__meta div {
   display: grid;
-  gap: 0.2rem;
+  gap: 0.125rem;
   min-width: 0;
+}
+
+.file-field strong {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem 0.5rem;
+  align-items: center;
+  color: var(--color-text-strong);
+  font-size: 0.875rem;
+  font-weight: 600;
+}
+
+.file-field__state {
+  padding: 0.0625rem 0.5rem;
+  border: 1px solid var(--color-status-neutral-border);
+  border-radius: var(--radius-xs);
+  background: var(--color-status-neutral-bg);
+  color: var(--color-status-neutral-fg);
+  font-size: 0.75rem;
+  font-weight: 550;
+  line-height: 1.25rem;
+}
+
+.file-field__state[data-tone='success'] {
+  border-color: var(--color-status-success-border);
+  background: var(--color-status-success-bg);
+  color: var(--color-status-success-fg);
+}
+
+.file-field__state[data-tone='warning'] {
+  border-color: var(--color-status-warning-border);
+  background: var(--color-status-warning-bg);
+  color: var(--color-status-warning-fg);
 }
 
 .file-field small {
   color: var(--color-text-secondary);
   font-size: 0.8125rem;
+  font-variant-numeric: tabular-nums;
 }
 
 .file-field__choose {
+  position: relative;
+  display: inline-flex;
+  min-height: var(--control-height);
   flex: none;
-  padding: 0.45rem 0.65rem;
-  border: 1px solid #aab8c4;
-  background: white;
-  color: #2d4d66;
-  font-size: 0.75rem;
-  font-weight: 650;
+  align-items: center;
+  padding: 0 0.75rem;
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--color-bg);
+  color: var(--color-primary);
+  font-size: 0.875rem;
+  font-weight: 550;
   cursor: pointer;
+  transition: border-color var(--duration-fast), background-color var(--duration-fast);
+}
+
+.file-field__choose:hover {
+  border-color: var(--color-border-hover);
+  background: var(--color-surface-hover);
 }
 
 .file-field__choose:focus-within {
-  outline: 2px solid var(--color-primary);
-  outline-offset: 3px;
+  outline: 2px solid var(--color-focus);
+  outline-offset: 2px;
 }
 
 .file-field__choose input {
@@ -213,62 +265,90 @@ onBeforeUnmount(cancelValidation)
   width: 1px;
   height: 1px;
   overflow: hidden;
-  clip: rect(0 0 0 0);
+  clip-path: inset(50%);
 }
 
 .file-field__progress {
   position: relative;
   overflow: hidden;
-  padding: 0.35rem 0.5rem;
-  background: #e7edf2;
-  color: #344b5e;
-  font-size: 0.6875rem;
+  padding: 0.375rem 0.5rem;
+  border-radius: var(--radius-xs);
+  background: var(--color-fill);
+  color: var(--color-text-body);
+  font-size: 0.75rem;
+  font-variant-numeric: tabular-nums;
 }
 
 .file-field__progress span {
   position: absolute;
   inset: 0 auto 0 0;
-  background: rgb(45 111 158 / 0.2);
+  background: var(--color-primary-border);
+  opacity: 0.45;
 }
 
 .file-field__meta {
   justify-content: start;
+  padding-top: 0.625rem;
+  border-top: 1px solid var(--color-border-subtle);
 }
 
-.file-field__meta > span {
-  padding: 0.45rem 0.35rem;
-  background: #a3342f;
-  color: white;
-  font-size: 0.625rem;
-  font-weight: 750;
+.file-field__meta > svg {
+  width: 1.125rem;
+  height: 1.125rem;
+  flex: none;
+  color: var(--color-primary);
+}
+
+.file-field__meta--cleared :is(svg, b) {
+  color: var(--color-text-secondary);
 }
 
 .file-field__meta b {
   overflow: hidden;
-  max-width: 22rem;
-  color: #263744;
-  font-size: 0.8125rem;
+  color: var(--color-text-primary);
+  font-size: 0.875rem;
+  font-weight: 400;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
 .file-field__meta button {
+  min-height: 2.25rem;
   flex: none;
   margin-left: auto;
-  border: 0;
-  background: transparent;
   color: var(--color-primary);
-  font-size: .8125rem;
-  min-height: 2.25rem;
+  font-size: 0.8125rem;
+  font-weight: 550;
   cursor: pointer;
 }
 
-.file-field__meta button.destructive { color: var(--color-danger) }
+.file-field__meta [data-action='delete-file'] {
+  color: var(--color-status-warning-fg);
+}
+
+.file-field__meta button.destructive {
+  color: var(--color-danger);
+}
+
+.file-field__meta button:hover {
+  text-decoration: underline;
+  text-underline-offset: 0.25em;
+}
 
 .file-field__error,
 .file-field__warning {
   margin: 0;
   color: var(--color-danger);
   font-size: 0.8125rem;
+  line-height: 1.6;
+}
+
+.file-field__warning {
+  color: var(--color-warning);
+}
+
+@media (max-width: 640px) {
+  .file-field__choose,
+  .file-field__meta button { min-height: 2.5rem; }
 }
 </style>

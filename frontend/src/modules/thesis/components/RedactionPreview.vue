@@ -105,7 +105,7 @@ onBeforeUnmount(() => {
       <template v-if="ready">
         <div class="controls">
           <ManuscriptControls ref="controls" v-model:page="page" v-model:zoom="zoom" v-model:fit-width="fitWidth"
-            :count="ready.page_count" :scale="zoom || fit" />
+            :count="ready.page_count" :scale="zoom || fit" :hit="!!marker" @focus-hit="reader?.highlight()" />
         </div>
         <div class="paper" @keydown="controls?.turnByKey($event)">
           <ManuscriptPage ref="reader" :source="ready.new_file_id" :page="page" :zoom="zoom" :fit-width="fitWidth"
@@ -126,26 +126,31 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
-dialog { margin:auto; width:min(58rem,96vw); max-height:94dvh; padding:1.15rem; border:1px solid var(--color-border); border-radius:var(--radius-md); background:white; color:var(--color-primary-active); font-size:.9rem; }
-dialog::backdrop { background:#13253966; }
+dialog { margin:auto; width:min(58rem,96vw); max-height:94dvh; overflow:auto; padding:1.25rem 1.5rem; border:0; border-radius:var(--radius-md); background:var(--color-bg); box-shadow:var(--shadow-lg); color:var(--color-text-body); font-size:.875rem; }
+dialog::backdrop { background:var(--color-overlay); }
 header, nav, .controls, footer { display:flex; align-items:center; gap:.5rem; flex-wrap:wrap; }
-h2 { margin-right:auto; font-weight:600; font-size:1.12rem; }
-span { color:var(--color-blind-rail); font-size:.84rem; }
-nav { margin:.8rem 0; max-height:6rem; overflow:auto; }
-button { border:1px solid var(--color-border); border-radius:var(--radius-sm); padding:.5rem .85rem; cursor:pointer; overflow-wrap:anywhere; }
-button:enabled:hover, button[aria-pressed=true] { color:var(--color-primary); background:var(--color-primary-50); border-color:currentColor; }
-.controls { justify-content:space-between; border:1px solid var(--color-border); padding:.3rem; }
-.paper { height:clamp(12rem,57dvh,46rem); background:#e7edf5; }
-[role=alert] { color:var(--color-danger); margin-top:.5rem; }
-footer { margin-top:1rem; justify-content:end; }
-footer span { margin-right:auto; }
-button.primary, button.primary:enabled:hover { background:var(--color-primary); color:white; border-color:transparent; }
-button.primary:enabled:hover { background:var(--color-primary-hover); }
-button:disabled { cursor:default; opacity:.55; }
+h2 { margin-right:auto; color:var(--color-text-strong); font-size:1.125rem; font-weight:600; }
+span { color:var(--color-text-secondary); font-size:.8125rem; font-variant-numeric:tabular-nums; }
+nav { max-height:6rem; margin:.75rem 0; overflow:auto; padding:2px; }
+nav button, footer button, [role=alert] button { min-height:var(--control-height); padding:0 .875rem; border:1px solid var(--color-border-strong); border-radius:var(--radius-sm); background:var(--color-bg); color:var(--color-text-body); font-weight:550; overflow-wrap:anywhere; cursor:pointer; transition:color var(--duration-fast),background-color var(--duration-fast),border-color var(--duration-fast); }
+nav button { min-height:2rem; font-size:.8125rem; text-align:left; }
+:is(nav,footer,[role=alert]) button:enabled:hover { border-color:var(--color-border-hover); background:var(--color-surface-hover); }
+nav button[aria-pressed=true] { border-color:var(--color-primary); background:var(--color-surface-selected); color:var(--color-primary); }
+.controls { justify-content:space-between; padding:.25rem .5rem; border:1px solid var(--color-border); border-bottom:0; border-radius:var(--radius-sm) var(--radius-sm) 0 0; background:var(--color-surface-header); }
+.paper { height:clamp(12rem,57dvh,46rem); overflow:hidden; border:1px solid var(--color-border); border-radius:0 0 var(--radius-sm) var(--radius-sm); background:var(--color-page); }
+[role=status] { padding:2.5rem 1rem; color:var(--color-text-secondary); text-align:center; }
+[role=alert] { margin-top:.75rem; color:var(--color-danger); line-height:1.65; }
+footer { justify-content:end; margin-top:1rem; }
+footer span { flex:1 1 14rem; line-height:1.5; }
+footer button.primary { border-color:var(--color-primary); background:var(--color-primary); color:var(--color-text-inverse); }
+footer button.primary:enabled:hover { border-color:var(--color-primary-hover); background:var(--color-primary-hover); }
+button:disabled { opacity:.55; cursor:default; }
 @media(max-width:760px) {
-  dialog { padding:.75rem; }
-  .controls { gap:.25rem; }
+  dialog { padding:1rem; }
+  nav button { min-height:2.5rem; }
+  .controls { gap:.25rem; padding-inline:.25rem; }
   .paper { height:48dvh; }
   footer span { flex-basis:100%; }
+  footer button { flex:1; min-height:2.5rem; }
 }
 </style>

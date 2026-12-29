@@ -531,10 +531,12 @@ function previewReplacement(indexes: number[]) {
   redaction.value = { reportId: report.report_id, fileId: report.source_metadata.file_id, items }
 }
 
+// 有待预览的勾选时，底栏提交降为次按钮，仍可直接提交。
+const findingPanel = ref<InstanceType<typeof SensitiveFindingPanel>>()
+const redactCount = computed(() => findingPanel.value?.selectedCount ?? 0)
 function closeReplacement(reason?: 'unavailable' | 'cancelFailed') {
   redaction.value = undefined
   closeTransform(reason)
-  if (!reason) nextTick(() => document.querySelector<HTMLElement>('[data-redact-preview]')?.scrollIntoView?.({ block:'nearest' }))
 }
 
 async function recheckReplacement(fileId: string) {
@@ -804,7 +806,7 @@ void loadDraft()
         <RouterLink to="/student/dashboard">查看我的论文</RouterLink>
       </section>
       <form v-else class="paper-form" @submit.prevent>
-        <aside v-if="revisionNote" class="revision-note" aria-label="重新提交前请核对">
+        <aside v-if="revisionNote" class="revision-note" :class="{ returned:returnedBySchool }" aria-label="重新提交前请核对">
           <span>{{ revisionNote }}</span>
           <button type="button" data-jump-anonymous @click="editor?.focusField('anonymous')">前往匿名稿</button>
           <button v-if="returnedBySchool" type="button" data-recheck-returned
@@ -839,7 +841,7 @@ void loadDraft()
           <template v-if="!demoEnabled && realDetail && !transformOpen" #inspection>
             <p v-if="paused" role="alert">暂时无法核对草稿，已暂停预览。<button type="button" @click="retry">重新核对</button></p>
             <p v-if="replaced" role="status" data-replaced>{{ replaced }}</p>
-            <SensitiveFindingPanel v-if="!paused" v-show="!concealed"
+            <SensitiveFindingPanel v-if="!paused" ref="findingPanel" v-show="!concealed"
               :detail="realDetail" :busy="checking" @unavailable="materialsUnavailable"
               :allow-redact="canReplace" @redact="previewReplacement"
               :disabled="saving || submitting || preparingTransform || refreshingChecklist" :invalidated="reportInvalidated" @check="checkDraft" />
@@ -863,29 +865,29 @@ void loadDraft()
           <h2>送审前核对</h2>
           <p v-if="realDetail.draft_eligibility_status === 'SUSPENDED'">原批次资格已暂停，仅限制新建论文；已有草稿仍可提交。</p>
           <p v-else-if="realDetail.draft_eligibility_status">已核对本论文的原批次资格记录</p>
-          <ul v-if="issues.length"><li v-for="issue in issues" :key="issue.message">
+          <ul v-if="issues.length" class="issues"><li v-for="issue in issues" :key="issue.message">
             {{issue.message}} <button v-if="issue.field" type="button" @click="focusIssue(issue.field, issue.message)">去填写</button>
           </li></ul>
-          <p v-else>当前表单没有缺项，提交时将再次核验专业和文件。</p>
+          <p v-else class="ready">当前表单没有缺项，提交时将再次核验专业和文件。</p>
           <p v-if="hasPendingFiles">保存草稿或确认提交时会上传所选文件。</p>
         </section>
         <footer class="paper-form__footer">
           <div>
             <p v-if="demoEnabled">系统将在学校确认匿名检测结果后，才允许进入专家匹配环节。</p>
-            <div v-if="saveConflict" data-save-status role="alert">其他页面已改动内容或材料。本页输入已保留，请核对服务器版本。
+            <div v-if="saveConflict" data-save-status class="conflict" role="alert">其他页面已改动内容或材料。本页输入已保留，请核对服务器版本。
               <button type="button" @click="compareServerCopy">查看服务器版本</button>
               <dl v-if="serverCopy?.current_version"><dt>服务器题目和摘要</dt><dd>{{serverCopy.current_version.title}} · {{serverCopy.current_version.abstract}}</dd>
                 <dt>专业与关键词</dt><dd>{{serverCopy.current_version.discipline_name}} {{serverCopy.current_version.school_program?.code}} · {{serverCopy.current_version.keywords.join('、')}}</dd>
                 <dt>服务器材料</dt><dd>{{serverCopy.current_version.files.map(f=>f.filename).join('、') || '无'}}</dd></dl>
               <p>请另存所需输入后，重新打开论文进行合并。</p></div>
             <small v-else-if="rejectedFile" data-save-status>请更换{{ rejectedFile.field === 'original' ? '原始' : '匿名版' }}论文，或取消本次选择</small>
-            <small v-else-if="saveFailed" data-save-status role="alert">{{ hasPendingFiles ? '材料未全部保存，待上传文件已保留，请重试。' : '保存失败，请重试。' }}</small>
+            <small v-else-if="saveFailed" data-save-status class="failed" role="alert">{{ hasPendingFiles ? '材料未全部保存，待上传文件已保留，请重试。' : '保存失败，请重试。' }}</small>
             <small v-else-if="dirty" data-save-status>
               草稿有未保存修改<span v-if="lastSavedAt"> · 上次保存 {{ lastSavedAt }}</span>
             </small>
             <small v-else-if="hasPendingFiles" data-save-status>草稿信息已保存，仍有文件待上传</small>
             <small v-else-if="clearedMaterials.length" data-save-status>草稿已保存，已上传的文件仍保留</small>
-            <small v-else data-save-status>{{ demoEnabled && !lastSavedAt ? '暂无修改' : '草稿已保存' }}<span v-if="lastSavedAt"> · {{ lastSavedAt }}</span></small>
+            <small v-else data-save-status class="saved">{{ demoEnabled && !lastSavedAt ? '暂无修改' : '草稿已保存' }}<span v-if="lastSavedAt"> · {{ lastSavedAt }}</span></small>
           </div>
           <div class="paper-form__actions">
             <button
@@ -899,7 +901,8 @@ void loadDraft()
             </button>
             <button
               ref="submitOpener"
-              class="button button--primary"
+              class="button"
+              :class="redactCount ? 'button--secondary' : 'button--primary'"
               data-action="open-submit-confirmation"
               type="button"
               :disabled="refreshingChecklist || saving || checking || submitting || preparingTransform"
@@ -979,192 +982,106 @@ void loadDraft()
 </template>
 
 <style scoped>
-.checklist{padding:1rem;border:1px solid #ccdbea;border-radius:.4rem}.checklist h2{font-size:1rem}.checklist li{margin:.35rem 0}.checklist button{color:#174a79;cursor:pointer}
-
-.edit-page, .paper-form { display:grid; grid-template-columns:minmax(0,1fr); gap:1rem }
-.edit-page:has(.new-draft) {width:min(100%, 50rem);margin-inline:auto}
-.new-draft {min-width:0;margin:0;background:var(--color-bg);border:1px solid var(--color-border);border-radius:.5rem;padding:clamp(1rem,3vw,1.5rem);font-size:.875rem}
-.new-draft > label {display:grid;gap:.4rem}
-.new-draft > label,.new-draft :deep(.discipline-selector > label) {font-weight:600;color:#344960;font-size:.875rem}
-.new-draft input {min-width:0;min-height:2.625rem;padding:.5rem .75rem;border:1px solid #cad5df;border-radius:.35rem;background:#fbfcfe;font-weight:400}
-.new-draft input[aria-invalid=true] {border-color:var(--color-danger)}
-.new-draft small,.new-draft :deep(.discipline-selector small),.new-draft footer span {font-weight:400;font-size:.8125rem;color:var(--color-text-secondary)}
-.new-draft p {margin:0}
-.draft-batch {display:flex;align-items:baseline;flex-wrap:wrap;gap:.25rem .75rem;color:var(--color-text-secondary);overflow-wrap:anywhere;border-bottom:1px solid var(--color-border);padding-bottom:1rem}
-.draft-batch strong {color:var(--color-text-primary);font-weight:600}
-.new-draft [role=alert] {color:var(--color-danger)}
-.new-draft [role=alert] button {color:var(--color-primary);cursor:pointer;text-decoration:underline}
-.new-draft footer {display:flex;align-items:center;flex-wrap:wrap;gap:.75rem;justify-content:space-between;border-top:1px solid var(--color-border);padding-top:1rem;margin-top:.25rem}
-.new-draft .button:disabled {cursor:not-allowed}
-@media(max-width:640px) { .new-draft .button {width:100%} }
-.revision-note button { color:var(--color-primary); cursor:pointer; text-decoration:underline; white-space:nowrap }
-.revision-note {display:flex; align-items:center; flex-wrap:wrap; gap:.5rem 1rem; justify-content:space-between}
-.revision-note span {white-space:pre-line; overflow-wrap:anywhere}
-.identity-summary summary { color:var(--color-primary); font-size:.875rem; cursor:pointer; overflow-wrap:anywhere }
-.identity-summary[open] summary {margin-bottom:.65rem}
-[data-open-pdf-transform] { margin-left:auto; font-size:.875rem; color:var(--color-primary); cursor:pointer; }
-[data-open-pdf-transform]:enabled:hover { text-decoration:underline; }
-[data-replaced] { color:var(--color-primary); font-size:.875rem; margin-bottom:.5rem; font-weight:600; }
-[data-open-pdf-transform]:disabled { opacity:.55; cursor:default; }
-.revision-note {
-  border-left: 3px solid var(--color-primary);
-  padding: 0.875rem 1rem;
-  background: var(--color-bg);
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-}
-
-.page-state,
-.validation-error {
-  margin: 0;
-  padding: 0.875rem 1rem;
-  border: 1px solid #dce3e9;
-  background: white;
-  color: #52616d;
-}
-
-.page-state--error,
-.validation-error {
-  border-color: #dfb2ae;
-  background: #fff7f6;
-  color: #9a302b;
-}
-
-.paper-form__footer {
-  position: sticky;
-  bottom: 0;
-  display: flex;
-  gap: 1rem;
-  align-items: center;
-  justify-content: space-between;
-  padding: 0.875rem 1rem;
-  border: 1px solid #d6dee5;
-  background: rgb(255 255 255 / 0.96);
-  box-shadow: 0 -0.5rem 1.5rem rgb(31 55 76 / 0.06);
-  backdrop-filter: blur(8px);
-}
-
-.paper-form__footer p,
-.paper-form__footer small {
-  display: block;
-  margin: 0;
-  color: #697680;
-  font-size: 0.75rem;
-}
-
-.paper-form__footer small {
-  margin-top: 0.25rem;
-  color: #2d617b;
-}
-
-.paper-form__actions {
-  display: flex;
-  gap: 0.625rem;
-}
+.edit-page, .paper-form { display:grid; grid-template-columns:minmax(0,1fr); gap:1rem; }
+.edit-page { color:var(--color-text-body); font-size:.875rem; }
+.edit-page:has(.new-draft) { width:min(100%,50rem); margin-inline:auto; }
+.edit-page p { margin:0; line-height:1.65; }
 
 .button {
-  min-height: 2.5rem;
-  padding: 0.5rem 0.875rem;
-  border-radius: 0.375rem;
-  font-weight: 650;
-  cursor: pointer;
+  min-height:2.5rem;
+  padding:0 1rem;
+  border:1px solid transparent;
+  border-radius:var(--radius-sm);
+  font-size:.875rem;
+  font-weight:550;
+  cursor:pointer;
+  transition:color var(--duration-fast),background-color var(--duration-fast),border-color var(--duration-fast);
 }
+.button:disabled { opacity:.55; cursor:default; }
+.button--quiet { border-color:var(--color-border-strong); background:var(--color-bg); color:var(--color-text-body); }
+.button--secondary { border-color:var(--color-primary-border); background:var(--color-bg); color:var(--color-primary); }
+.button:is(.button--quiet,.button--secondary):hover:enabled { border-color:var(--color-border-hover); background:var(--color-surface-hover); }
+.button--primary { border-color:var(--color-primary); background:var(--color-primary); color:var(--color-text-inverse); }
+.button--primary:hover:enabled { border-color:var(--color-primary-hover); background:var(--color-primary-hover); }
+.button--primary:active:enabled { border-color:var(--color-primary-active); background:var(--color-primary-active); }
 
-.button:disabled {
-  cursor: wait;
-  opacity: 0.65;
-}
+/* 说明中的文字操作 */
+.page-state button,
+.new-draft [role=alert] button,
+.checklist button,
+.conflict button,
+.edit-page :deep(.material-editor__inspection > p button) { color:var(--color-primary); font-weight:550; text-decoration:underline; text-underline-offset:.2em; cursor:pointer; }
 
-.button--quiet {
-  border: 1px solid #bec9d2;
-  background: white;
-  color: #42515d;
-}
+/* 新建草稿 */
+.new-draft { min-width:0; margin:0; padding:clamp(1rem,3vw,1.5rem); border:1px solid var(--color-border); border-radius:var(--radius-md); background:var(--color-bg); }
+.new-draft > label { display:grid; gap:.375rem; color:var(--color-text-body); font-weight:550; }
+.new-draft > label input { min-width:0; min-height:2.625rem; padding:.5rem .75rem; border:1px solid var(--color-border-strong); border-radius:var(--radius-sm); background:var(--color-bg); color:var(--color-text-primary); font-weight:400; transition:border-color var(--duration-fast); }
+.new-draft > label input::placeholder { color:var(--color-text-tertiary); opacity:1; }
+.new-draft > label input:hover { border-color:var(--color-border-hover); }
+.new-draft > label input:focus-visible { border-color:var(--color-focus); outline-offset:0; }
+.new-draft > label input[aria-invalid=true] { border-color:var(--color-danger); }
+.new-draft small, .new-draft footer span { color:var(--color-text-secondary); font-size:.8125rem; font-weight:400; }
+.new-draft [role=alert] { color:var(--color-danger); }
+.draft-batch { display:flex; align-items:baseline; flex-wrap:wrap; gap:.25rem .75rem; padding-bottom:1rem; border-bottom:1px solid var(--color-border); color:var(--color-text-secondary); overflow-wrap:anywhere; }
+.draft-batch strong { color:var(--color-text-strong); font-weight:600; }
+.new-draft footer { display:flex; align-items:center; flex-wrap:wrap; gap:.75rem; justify-content:space-between; margin-top:.25rem; padding-top:1rem; border-top:1px solid var(--color-border); }
 
-.button--primary {
-  border: 1px solid #1b4f8a;
-  background: #1b4f8a;
-  color: white;
-}
+/* 退回或撤回说明 */
+.revision-note { display:flex; align-items:center; flex-wrap:wrap; gap:.625rem 1rem; padding:.75rem 1rem; border:1px solid var(--color-status-warning-border); border-radius:var(--radius-md); background:var(--color-status-warning-bg); }
+.revision-note.returned { border-color:var(--color-status-danger-border); background:var(--color-status-danger-bg); }
+.revision-note span { flex:1 1 20rem; color:var(--color-text-strong); line-height:1.65; white-space:pre-line; overflow-wrap:anywhere; }
+.revision-note button { min-height:var(--control-height); padding:0 .75rem; border:1px solid var(--color-border-strong); border-radius:var(--radius-sm); background:var(--color-bg); color:var(--color-primary); font-weight:550; white-space:nowrap; cursor:pointer; transition:border-color var(--duration-fast); }
+.revision-note button:hover:enabled { border-color:var(--color-border-hover); }
+.revision-note button:disabled { color:var(--color-text-disabled); cursor:default; }
 
-.dialog-backdrop {
-  position: fixed;
-  z-index: 100;
-  inset: 0;
-  display: grid;
-  place-items: center;
-  padding: 1rem;
-  background: rgb(20 32 42 / 0.48);
-}
+.identity-summary summary { width:fit-content; max-width:100%; color:var(--color-primary); cursor:pointer; overflow-wrap:anywhere; }
+.identity-summary[open] summary { margin-bottom:.625rem; }
 
-.confirm-dialog {
-  width: min(30rem, 100%);
-  min-width: 0;
-  max-height: calc(100dvh - 2rem);
-  overflow: auto;
-  overflow-wrap: anywhere;
-  padding: 1.25rem;
-  border: 1px solid var(--color-border);
-  border-radius: .5rem;
-  background: var(--color-bg);
-  box-shadow: var(--shadow-md);
-}
+[data-open-pdf-transform] { min-height:2rem; margin-left:auto; color:var(--color-primary); font-weight:550; cursor:pointer; }
+[data-open-pdf-transform]:enabled:hover { text-decoration:underline; text-underline-offset:.25em; }
+[data-open-pdf-transform]:disabled { color:var(--color-text-disabled); cursor:default; }
+.edit-page [data-replaced] { margin-bottom:.5rem; padding:.5rem .75rem; border:1px solid var(--color-status-info-border); border-radius:var(--radius-sm); background:var(--color-status-info-bg); color:var(--color-status-info-fg); }
 
-.confirm-dialog h2 {
-  margin: 0;
-  font-size: 1.125rem;
-  font-weight: 600;
-}
+.page-state, .validation-error { padding:.75rem 1rem; border:1px solid var(--color-border); border-radius:var(--radius-md); background:var(--color-bg); color:var(--color-text-secondary); }
+.page-state--error, .validation-error { border-color:var(--color-status-danger-border); background:var(--color-status-danger-bg); color:var(--color-status-danger-fg); }
 
-.confirm-dialog p {
-  font-size: .875rem;
-  color: var(--color-text-secondary);
-  line-height: 1.7;
-}
+.checklist { padding:.875rem 1rem; border:1px solid var(--color-border); border-radius:var(--radius-md); background:var(--color-bg); }
+.checklist h2 { margin:0 0 .25rem; color:var(--color-text-strong); font-size:1rem; font-weight:600; }
+.checklist p { color:var(--color-text-secondary); }
+.checklist .ready { color:var(--color-success); }
+.issues { margin:.375rem 0; padding:0; list-style:none; }
+.issues li { padding:.375rem 0; border-top:1px solid var(--color-border-subtle); }
 
-.confirm-dialog .confirm-dialog__error {
-  padding: 0.625rem 0.75rem;
-  border: 1px solid #dfb2ae;
-  background: #fff7f6;
-  color: #9a302b;
-}
+/* 底栏始终可达：左侧保存状态，右侧保存与提交 */
+.paper-form__footer { position:sticky; z-index:3; bottom:0; display:flex; gap:.75rem 1rem; align-items:center; justify-content:space-between; padding:.75rem 1rem; border:1px solid var(--color-border); border-radius:var(--radius-md) var(--radius-md) 0 0; background:var(--color-bg); box-shadow:var(--shadow-sm); }
+.paper-form__footer > div:first-child { min-width:0; overflow-wrap:anywhere; }
+.paper-form__footer small, .paper-form__footer p { display:block; color:var(--color-text-secondary); font-size:.8125rem; font-variant-numeric:tabular-nums; }
+.paper-form__footer .saved { color:var(--color-success); }
+.paper-form__footer :is(.failed,.conflict) { color:var(--color-danger); }
+.conflict { max-height:40dvh; overflow:auto; font-size:.8125rem; line-height:1.65; }
+.conflict dl { margin:.5rem 0; color:var(--color-text-body); }
+.conflict dt { color:var(--color-text-secondary); }
+.conflict dd { margin:0 0 .375rem; }
+.paper-form__actions { display:flex; flex:none; gap:.5rem; }
 
-.confirm-dialog dl {
-  padding: 0.75rem;
-  font-size: .875rem;
-  background: #f4f7f9;
-}
+/* 提交确认 */
+.dialog-backdrop { position:fixed; z-index:100; inset:0; display:grid; place-items:center; padding:1rem; background:var(--color-overlay); }
+.confirm-dialog { width:min(30rem,100%); min-width:0; max-height:calc(100dvh - 2rem); overflow:auto; overflow-wrap:anywhere; padding:1.25rem 1.5rem; border-radius:var(--radius-md); background:var(--color-bg); box-shadow:var(--shadow-lg); color:var(--color-text-body); font-size:.875rem; }
+.confirm-dialog h2 { margin:0; color:var(--color-text-strong); font-size:1.125rem; font-weight:600; }
+.confirm-dialog p { margin:.5rem 0 0; color:var(--color-text-secondary); line-height:1.65; }
+.confirm-dialog .confirm-dialog__error { padding:.5rem .75rem; border:1px solid var(--color-status-danger-border); border-radius:var(--radius-sm); background:var(--color-status-danger-bg); color:var(--color-status-danger-fg); }
+.confirm-dialog dl { margin:1rem 0 0; padding:.75rem 1rem; border:1px solid var(--color-border); border-radius:var(--radius-sm); background:var(--color-paper); }
+.confirm-dialog dl div { display:grid; grid-template-columns:5.5rem minmax(0,1fr); gap:.75rem; }
+.confirm-dialog dl div + div { margin-top:.5rem; }
+.confirm-dialog dt { color:var(--color-text-secondary); }
+.confirm-dialog dd { margin:0; color:var(--color-text-strong); }
+.confirm-dialog footer { display:flex; gap:.5rem; justify-content:flex-end; margin-top:1.25rem; }
 
-.confirm-dialog dt { flex-shrink: 0; }
-.confirm-dialog dl div + div { margin-top: .5rem; }
-
-.confirm-dialog dl div,
-.confirm-dialog footer {
-  display: flex;
-  gap: 0.75rem;
-  justify-content: space-between;
-}
-
-.confirm-dialog dd {
-  min-width: 0;
-  margin: 0;
-  text-align: right;
-  text-wrap: balance;
-}
-
-.confirm-dialog footer {
-  margin-top: 1rem;
-  justify-content: flex-end;
-}
-
-@media (max-width: 680px) {
-  .paper-form__footer {
-    align-items: stretch;
-    flex-direction: column;
-  }
-
-  .paper-form__actions {
-    justify-content: flex-end;
-  }
+@media (max-width:680px) {
+  .new-draft .button { width:100%; }
+  .revision-note button { flex:1 1 auto; min-height:2.5rem; }
+  .paper-form__footer { align-items:stretch; flex-direction:column; gap:.5rem; margin-inline:-1rem; padding:.625rem 1rem max(.625rem,env(safe-area-inset-bottom)); border-inline:0; border-radius:0; }
+  .paper-form__actions .button { flex:1; }
+  .confirm-dialog footer .button { flex:1; }
 }
 </style>

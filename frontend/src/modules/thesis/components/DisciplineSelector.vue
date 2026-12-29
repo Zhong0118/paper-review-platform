@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, useAttrs, useId, watch } from 'vue'
 
+import { ArrowDown } from '@element-plus/icons-vue'
 import { searchDisciplines } from '../data/disciplineCatalog'
 import type { DisciplineOption } from '../types'
 
@@ -176,7 +177,7 @@ onBeforeUnmount(() => {
         {{ modelValue.name }}
       </span>
       <span v-else class="discipline-selector__placeholder">请选择专业代码与名称</span>
-      <b aria-hidden="true">⌄</b>
+      <ArrowDown aria-hidden="true" />
     </button>
 
     <small v-if="error" :id="`${instanceId}-hint`" data-validation-error role="alert">{{ error }}</small>
@@ -233,9 +234,9 @@ onBeforeUnmount(() => {
 }
 
 .discipline-selector > label {
-  color: #4a5965;
-  font-size: 0.75rem;
-  font-weight: 650;
+  color: var(--color-text-body);
+  font-size: 0.875rem;
+  font-weight: 550;
   line-height: 1.5;
 }
 
@@ -245,6 +246,7 @@ onBeforeUnmount(() => {
   line-height: 1.5;
 }
 
+.discipline-selector > p { margin: 0; color: var(--color-warning); font-size: 0.8125rem; line-height: 1.5; }
 .discipline-selector [data-validation-error] { color: var(--color-danger); }
 .discipline-selector__control[aria-invalid="true"] { border-color: var(--color-danger); }
 .discipline-selector__backdrop,
@@ -253,32 +255,45 @@ onBeforeUnmount(() => {
 .discipline-selector__control {
   display: flex;
   min-height: 2.625rem;
+  gap: 0.75rem;
   align-items: center;
   justify-content: space-between;
   padding: 0 0.75rem;
-  border: 1px solid #cbd4dc;
-  border-radius: 0.375rem;
-  background: #fbfcfe;
-  color: #33414d;
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--color-bg);
+  color: var(--color-text-primary);
+  font-size: 0.875rem;
   text-align: left;
   cursor: pointer;
+  transition: border-color var(--duration-fast);
 }
 
+.discipline-selector__control:hover:enabled:not([aria-invalid='true']) { border-color: var(--color-border-hover); }
+.discipline-selector__control:disabled { background: var(--color-fill); color: var(--color-text-disabled); cursor: default; }
+.discipline-selector__control svg {
+  width: 0.875rem;
+  height: 0.875rem;
+  flex: none;
+  color: var(--color-text-tertiary);
+  transition: transform var(--duration-fast) var(--ease-standard);
+}
+.is-open .discipline-selector__control svg { transform: rotate(180deg); }
+
 .discipline-selector.is-open .discipline-selector__control {
-  border-color: #1b4f8a;
-  box-shadow: 0 0 0 2px rgb(27 79 138 / 0.12);
+  border-color: var(--color-focus);
 }
 
 .discipline-selector__control code,
 .discipline-selector__options code {
   margin-right: 0.5rem;
-  color: #1b4f8a;
+  color: var(--color-primary);
   font-family: var(--font-data);
   font-size: 0.75rem;
 }
 
 .discipline-selector__placeholder {
-  color: #88949e;
+  color: var(--color-text-tertiary);
 }
 
 .discipline-selector__popover {
@@ -288,9 +303,10 @@ onBeforeUnmount(() => {
   display: grid;
   gap: 0.375rem;
   padding: 0.5rem;
-  border: 1px solid #cbd4dc;
-  background: white;
-  box-shadow: 0 0.75rem 2rem rgb(31 55 76 / 0.18);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-bg);
+  box-shadow: var(--shadow-md);
 }
 
 .discipline-selector__popover[data-placement='bottom'] {
@@ -304,9 +320,13 @@ onBeforeUnmount(() => {
 .discipline-selector__popover input {
   height: 2.375rem;
   padding: 0 0.625rem;
-  border: 1px solid #d6dee5;
-  border-radius: 0.25rem;
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-sm);
+  color: var(--color-text-primary);
+  font-size: 0.875rem;
 }
+.discipline-selector__popover input::placeholder { color: var(--color-text-tertiary); opacity: 1; }
+.discipline-selector__popover input:focus-visible { border-color: var(--color-focus); outline-offset: 0; }
 
 .discipline-selector__options {
   display: grid;
@@ -320,24 +340,30 @@ onBeforeUnmount(() => {
   align-items: center;
   padding: 0.5rem 0.625rem;
   border: 0;
-  border-bottom: 1px solid #edf0f3;
-  background: white;
-  color: #33414d;
+  border-radius: var(--radius-sm);
+  background: var(--color-bg);
+  color: var(--color-text-primary);
+  font-size: 0.875rem;
   text-align: left;
   cursor: pointer;
 }
 
 .discipline-selector__options button:hover,
-.discipline-selector__options button.is-active,
+.discipline-selector__options button.is-active {
+  background: var(--color-surface-hover);
+}
+.discipline-selector__options button.is-active { box-shadow: inset 0 0 0 1px var(--color-border-hover); }
 .discipline-selector__options button[aria-selected='true'] {
-  background: #edf3f9;
+  background: var(--color-surface-selected);
+  color: var(--color-primary);
+  font-weight: 550;
 }
 
 .discipline-selector__options p {
   margin: 0;
   padding: 0.75rem;
-  color: #7a8791;
-  font-size: 0.75rem;
+  color: var(--color-text-secondary);
+  font-size: 0.875rem;
 }
 
 @media (max-width: 640px) {
@@ -346,7 +372,7 @@ onBeforeUnmount(() => {
     position: fixed;
     inset: 0;
     z-index: 29;
-    background: rgb(17 38 61 / 36%);
+    background: var(--color-overlay);
   }
 
   .discipline-selector__popover,
@@ -358,11 +384,11 @@ onBeforeUnmount(() => {
     grid-template-rows: auto minmax(0, 1fr);
     max-height: min(75dvh, calc(var(--visible-height, 100dvh) - 2rem - env(safe-area-inset-top)));
     padding: 0.75rem;
-    border-radius: 0.625rem;
+    box-shadow: var(--shadow-lg);
   }
 
   .discipline-selector__popover input { min-width: 0; height: 2.75rem; font-size: 1rem; }
-  .discipline-selector__cancel { display: block; min-width: 2.75rem; color: var(--color-primary); }
+  .discipline-selector__cancel { display: block; min-width: 2.75rem; color: var(--color-primary); font-size: 0.875rem; font-weight: 550; }
   .discipline-selector__options {
     grid-column: 1 / -1;
     max-height: none;
