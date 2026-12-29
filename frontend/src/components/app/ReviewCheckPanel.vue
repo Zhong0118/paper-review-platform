@@ -146,7 +146,7 @@ function visible(findingList: CheckFinding[], offset = 0) {
     <template v-if="report">
       <p v-if="groups.length" role="status" class="progress">
         {{ groups.length }} 类提示 · {{ report.findings.length }} 处
-        <strong>{{ remaining ? '待核对 ' + remaining + ' 类' : '已全部核对' }}</strong>
+        <strong :class="{ done: !remaining }">{{ remaining ? '待核对 ' + remaining + ' 类' : '已全部核对' }}</strong>
       </p>
       <p v-else role="status">{{ topicNote || '本轮规则未命中提示，请核对后提交。' }}</p>
       <p v-if="groups.length && topicNote">{{ topicNote }}</p>
@@ -167,7 +167,10 @@ function visible(findingList: CheckFinding[], offset = 0) {
         <small>规则 {{ report.rule_version }}</small>
       </details>
       <section v-for="{code, label, findings} in groups" :key="code" class="check-category" :aria-label="label">
-        <h4>{{ label }} <span>{{ findings.length }} 处</span></h4>
+        <h4>{{ label }}
+          <span class="badge">{{ findings.length }} 处</span>
+          <span class="badge" :class="confirmed.includes(code) ? 'done' : 'todo'">{{ confirmed.includes(code) ? '已核对' : '待核对' }}</span>
+        </h4>
         <div v-for="{finding, before, match, highlight, after} in visible(findings, page[code])"
           :key="finding.field + ':' + finding.start + ':' + finding.end" class="finding">
           <p><b>{{ fieldLabel(finding.field) }}</b><template v-if="!finding.suggestion"> · {{ finding.message }}</template></p>
@@ -196,26 +199,83 @@ function visible(findingList: CheckFinding[], offset = 0) {
 </template>
 
 <style scoped>
-.review-checks { scroll-margin-block:6rem; display:grid; min-width:0; overflow-wrap:anywhere; gap:.65rem; border-top:1px solid var(--color-border); padding-top:.85rem; font-size:.85rem; line-height:1.55; color:var(--color-text-secondary) }
-.check-heading, .progress, .links, h4, label { display:flex; align-items:center; gap:.5rem; flex-wrap:wrap }
-.check-heading, .progress, h4 { justify-content:space-between }
-h3,h4,p { margin:0 }
-h3 { font-size:1rem }
-h4,h3,b { font-weight:600; color:var(--color-text-primary) }
-button,summary { cursor:pointer }
-button { color:var(--color-primary); min-height:2rem; font-weight:550 }
-button:disabled { opacity:.55; cursor:not-allowed }
-button:enabled:hover,summary:hover { text-decoration:underline }
-.run { background:white; padding:.4rem .7rem; border:1px solid var(--color-border); border-radius:.375rem }
-summary { color:var(--color-primary) }
-details[open] { display:grid; gap:.4rem }
-small,h4 span { font-size:.78rem; font-weight:400; color:var(--color-text-secondary) }
-.check-category { display:grid; gap:.4rem; padding:.65rem .75rem; border:1px solid var(--color-border); border-radius:.4rem }
-.finding { display:grid; gap:.3rem; border-bottom:1px solid var(--color-border); padding-bottom:.25rem }
-.excerpt { color:var(--color-text-primary); white-space:pre-wrap; overflow-wrap:anywhere; padding:.5rem; background:var(--color-fill) }
-mark { background:#ffe5a1; color:#533509 }
-label { min-height:2.25rem; cursor:pointer; color:var(--color-text-primary) }
-input { accent-color:var(--color-primary); width:1rem; height:1rem }
-.links { gap:1rem }
-[role=alert] {color:var(--color-danger)}
+.review-checks {
+  display: grid;
+  min-width: 0;
+  gap: .625rem;
+  padding-top: 1rem;
+  border-top: 1px solid var(--color-border);
+  color: var(--color-text-body);
+  font-size: .8125rem;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+  scroll-margin-block: 6rem;
+}
+.check-heading, .progress, .links, h4, label { display: flex; flex-wrap: wrap; align-items: center; gap: .375rem .5rem; }
+.check-heading, .progress { justify-content: space-between; }
+h3, h4, p { margin: 0; }
+h3 { color: var(--color-text-strong); font-size: 1rem; font-weight: 600; }
+h4 { color: var(--color-text-strong); font-size: .875rem; font-weight: 600; }
+b { color: var(--color-text-primary); font-weight: 550; }
+small { color: var(--color-text-secondary); font-size: .75rem; }
+[role='alert'] { color: var(--color-danger); }
+
+button, summary { color: var(--color-primary); cursor: pointer; }
+button { min-height: 2rem; border-radius: var(--radius-xs); font-weight: 550; }
+button:enabled:hover, summary:hover { color: var(--color-primary-active); text-decoration: underline; text-underline-offset: .25em; }
+button:disabled { color: var(--color-text-disabled); cursor: not-allowed; }
+.run, [data-apply-typo] {
+  padding: 0 .75rem;
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--color-bg);
+}
+.run:enabled:hover, [data-apply-typo]:hover { border-color: var(--color-border-hover); background: var(--color-primary-50); text-decoration: none !important; }
+.run:disabled { border-color: var(--color-border); background: var(--color-fill); }
+
+.progress { font-variant-numeric: tabular-nums; }
+.progress strong { color: var(--color-warning); font-weight: 550; }
+.progress strong.done { color: var(--color-success); }
+
+details { padding: .25rem .75rem; border-radius: var(--radius-sm); background: var(--color-fill); }
+details[open] { display: grid; gap: .375rem; padding-bottom: .625rem; }
+summary { min-height: 2rem; line-height: 2rem; }
+details h4 { font-size: .8125rem; }
+details section { display: grid; gap: .25rem; }
+
+.check-category { display: grid; gap: .5rem; padding-top: .75rem; border-top: 1px solid var(--color-border); }
+.badge {
+  padding: .0625rem .5rem;
+  border: 1px solid var(--color-status-neutral-border);
+  border-radius: var(--radius-xs);
+  background: var(--color-status-neutral-bg);
+  color: var(--color-status-neutral-fg);
+  font-size: .75rem;
+  font-weight: 550;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.25rem;
+}
+.badge.todo { border-color: var(--color-status-warning-border); background: var(--color-status-warning-bg); color: var(--color-status-warning-fg); }
+.badge.done { border-color: var(--color-status-success-border); background: var(--color-status-success-bg); color: var(--color-status-success-fg); }
+.finding { display: grid; gap: .25rem; }
+.finding + .finding { padding-top: .5rem; border-top: 1px solid var(--color-border-subtle); }
+.excerpt {
+  padding: .5rem .625rem;
+  border: 1px solid var(--color-border-subtle);
+  border-radius: var(--radius-sm);
+  background: var(--color-paper);
+  color: var(--color-text-primary);
+  font-size: .875rem;
+  line-height: 1.7;
+  white-space: pre-wrap;
+}
+mark { padding-inline: .1em; border-radius: 2px; background: var(--color-status-warning-border); color: var(--color-text-strong); }
+.links { gap: .25rem 1rem; }
+.links span { color: var(--color-text-secondary); font-variant-numeric: tabular-nums; }
+label { min-height: 2.25rem; color: var(--color-text-primary); cursor: pointer; }
+input { width: 1rem; height: 1rem; accent-color: var(--color-primary); }
+@media (max-width: 640px) {
+  button, label, summary { min-height: 2.5rem; }
+  summary { line-height: 2.5rem; }
+}
 </style>

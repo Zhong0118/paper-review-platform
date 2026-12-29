@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import { onBeforeRouteLeave, onBeforeRouteUpdate, useRoute, useRouter } from 'vue-router'
+import { ArrowLeft } from '@element-plus/icons-vue'
 import BlindRail from '@/components/app/BlindRail.vue'
 import PageHeader from '@/components/app/PageHeader.vue'
 import StatusTag from '@/components/app/StatusTag.vue'
@@ -577,11 +578,11 @@ watch([() => route.query.task_id, () => auth.user?.id, () => auth.user?.tenantId
         </template>
       </PageHeader>
       <header v-else class="review-heading">
-        <RouterLink v-if="!loadError" to="/expert/tasks">返回我的任务</RouterLink>
+        <RouterLink v-if="!loadError" to="/expert/tasks"><ArrowLeft aria-hidden="true" />返回我的任务</RouterLink>
         <h1>{{ task?.anonymousTitle || '在线评阅' }}</h1>
         <StatusTag v-if="task" :status="task.status" :overdue="overdue" />
         <p v-if="task && rule" class="review-meta">
-          <span>匿名任务 {{ task.anonymousId }}</span>
+          <span>匿名任务 <code>{{ task.anonymousId }}</code></span>
           <span data-review-rule>评审规则 {{ rule.version }} · {{ rule.dimensions.length }} 维 · {{ rule.dimensions.reduce((sum, item) => sum + item.max_score, 0) }} 分</span>
           <span v-if="task.dueAt" data-review-deadline>评阅截止 {{ task.dueAt }}（北京时间）</span>
         </p>
@@ -665,15 +666,17 @@ watch([() => route.query.task_id, () => auth.user?.id, () => auth.user?.tenantId
           >
             <template v-if="!demoEnabled && !submitted" #status>
               <div class="save-state" role="status">
-                <a href="#review-document">返回论文</a>
-                <button type="button" @click="reviewForm?.jumpTo('scores')">评分</button>
-                <button type="button" data-jump-comment @click="reviewForm?.jumpTo('comment')">评语</button>
-                <a v-if="conflict" href="#review-conflict">{{ notice }} 核对版本</a>
+                <span class="jumps">
+                  <a href="#review-document">返回论文</a>
+                  <button type="button" @click="reviewForm?.jumpTo('scores')">评分</button>
+                  <button type="button" data-jump-comment @click="reviewForm?.jumpTo('comment')">评语</button>
+                </span>
+                <a v-if="conflict" class="conflict-link" href="#review-conflict">{{ notice }} 核对版本</a>
                 <span v-else-if="saveUnconfirmed" class="retry-save">
                   {{ notice }}
                   <button type="button" data-action="retry-draft" @click="flushDraft">重试保存</button>
                 </span>
-                <span v-else>{{ notice || (draft ? '已载入服务器草稿' : '输入后自动保存') }}</span>
+                <span v-else :class="{ saved: autosaveVisible }">{{ notice || (draft ? '已载入服务器草稿' : '输入后自动保存') }}</span>
               </div>
             </template>
           </ReviewFormPane>
@@ -715,7 +718,7 @@ watch([() => route.query.task_id, () => auth.user?.id, () => auth.user?.tenantId
             <span>总分 {{ rule.dimensions.reduce((sum, d) => sum + pendingInput![d.key], 0) }} 分</span>
             <span>{{ pendingInput.recommendation?.trim() || '未填写评审建议' }}</span>
           </div>
-          <p v-if="rule?.dimensions.some(d => pendingInput![d.key] === 0)">存在 0 分项，请确认没有遗漏评分</p>
+          <p v-if="rule?.dimensions.some(d => pendingInput![d.key] === 0)" class="zero-notice">存在 0 分项，请确认没有遗漏评分</p>
           <p>
             请核对六项评分和评语。提交后评阅意见立即生效，无法直接编辑。
           </p>
@@ -792,123 +795,178 @@ watch([() => route.query.task_id, () => auth.user?.id, () => auth.user?.tenantId
 </template>
 
 <style scoped>
-[data-show-original] {color:var(--color-primary);cursor:pointer;justify-self:start;padding:.5rem 0}
-.review-heading { display: flex; align-items: center; flex-wrap: wrap; gap: .45rem 1rem; }
-.review-heading h1 { flex: 1 1 16rem; font: 650 1.25rem/1.45 var(--font-display); overflow-wrap: anywhere; }
-.review-heading a, .save-state a { color: var(--color-primary); font-size: .8125rem; }
-.save-state button { cursor:pointer; color:var(--color-primary) }
-.review-heading a:hover, .save-state :is(a,button):hover { text-decoration: underline; }
-.review-meta, .save-state { flex-basis: 100%; display: flex; flex-wrap: wrap; gap: .25rem 1rem; color: #53636f; font-size: .8125rem; }
-.save-state { justify-content: space-between; align-items: baseline; }
-.save-state .retry-save { color: #814610; font-weight: 600; }
-.retry-save button { margin-left: .4rem; text-decoration: underline; text-underline-offset: .2em; }
-.draft-version { padding: 1rem; border-left: 3px solid var(--color-warning); background: white; }
-.draft-version button { color: var(--color-primary); }
+.workspace-page { display: grid; min-width: 0; gap: .875rem; }
 
-.draft-version { display: grid; gap: .6rem; justify-items: start; }
-.draft-version-enter-active, .draft-version-leave-active, .draft-version button { transition: opacity .18s, transform .18s; }
-.draft-version-enter-from, .draft-version-leave-to { opacity: 0; transform: translateY(-3px); }
-.draft-version button:hover { transform: scale(1.02); }
-.draft-version button:active { transform: scale(.98); }
-.compared-draft dd { white-space: pre-wrap; overflow-wrap: anywhere; }
-@media (prefers-reduced-motion: reduce) {
-  .draft-version-enter-active, .draft-version-leave-active, .draft-version button { transition: none; }
-}
-.workspace-page {
-  display: grid;
+/* 顶栏：返回、题名、状态，次行为匿名编号与期限 */
+.review-heading { display: flex; align-items: center; flex-wrap: wrap; gap: .25rem 1rem; }
+.review-heading h1 {
+  flex: 1 1 16rem;
   min-width: 0;
-  gap: 1rem;
-}
-
-.overdue-warning {
   margin: 0;
-  padding: 0.7rem 0.85rem;
-  border: 1px solid #e6b3b3;
-  border-left: 4px solid #c0392b;
-  background: #fdf0ef;
-  color: #a3271c;
-  font-size: 0.75rem;
+  color: var(--color-text-strong);
+  font-family: var(--font-display);
+  font-size: 1.25rem;
+  font-weight: 600;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.review-heading a { display: inline-flex; align-items: center; gap: .25rem; min-height: 2rem; color: var(--color-primary); font-size: .875rem; }
+.review-heading a svg { width: 1rem; height: 1rem; }
+.review-heading a:hover { color: var(--color-primary-active); text-decoration: underline; text-underline-offset: .25em; }
+.review-meta {
+  display: flex;
+  flex-basis: 100%;
+  flex-wrap: wrap;
+  gap: .125rem 1.25rem;
+  margin: 0;
+  color: var(--color-text-secondary);
+  font-size: .8125rem;
+  font-variant-numeric: tabular-nums;
   line-height: 1.6;
 }
+.review-meta code { color: var(--color-text-strong); font-family: var(--font-data); font-weight: 600; }
 
-.notice {
-  margin: 0;
-  padding: 0.6rem 0.75rem;
-  background: #edf7ee;
-  color: #28642d;
-  font-size: 0.72rem;
-}
-
-.final-status { display: flex; flex-wrap: wrap; justify-content: space-between; gap: .4rem; font-size: .8125rem; }
-.final-status a { color: var(--color-primary); text-decoration: underline; text-underline-offset: .2em; }
-
-.autosave-indicator {
-  margin: 0;
-  padding: 0.5rem 0.75rem;
-  color: #6a7782;
-  font-size: 0.68rem;
-  text-align: right;
-}
-
-.load-error {
+/* 评阅栏的跳转与保存状态 */
+.save-state {
   display: flex;
-  align-items: center;
-  gap: .45rem 1rem;
+  flex: 1 1 100%;
   flex-wrap: wrap;
-  margin: 0;
-  padding: 0.6rem 0.75rem;
-  background: #fbeaea;
-  color: #b03232;
-  font-size: .875rem;
+  align-items: center;
+  justify-content: space-between;
+  gap: .125rem 1rem;
+  min-width: 0;
+  color: var(--color-text-secondary);
+  font-size: .8125rem;
 }
-.load-error :is(button, a) {
-  cursor: pointer;
+.jumps { display: flex; gap: .125rem; margin-left: -.5rem; }
+.jumps :is(a, button) {
+  display: inline-flex;
+  align-items: center;
+  min-height: 2rem;
+  padding: 0 .5rem;
+  border-radius: var(--radius-sm);
   color: var(--color-primary);
+  font-weight: 400;
+  cursor: pointer;
+  transition: background-color var(--duration-fast), color var(--duration-fast);
+}
+.jumps :is(a, button):hover { background: var(--color-surface-selected); color: var(--color-primary-active); }
+.save-state .saved { color: var(--color-success); }
+.save-state .retry-save,
+.save-state .conflict-link { color: var(--color-warning); font-weight: 550; }
+.save-state .conflict-link { text-decoration: underline; text-underline-offset: .2em; }
+.retry-save button { min-height: 2rem; margin-left: .25rem; font-weight: 550; text-decoration: underline; text-underline-offset: .2em; cursor: pointer; }
+
+.draft-version {
+  display: grid;
+  gap: .625rem;
+  justify-items: start;
+  padding: 1rem;
+  border: 1px solid var(--color-status-warning-border);
+  border-radius: var(--radius-md);
+  background: var(--color-bg);
+  color: var(--color-text-body);
+  font-size: .875rem;
+  line-height: 1.6;
+}
+.draft-version p { margin: 0; }
+.draft-version button {
+  min-height: var(--control-height);
+  padding: 0 .875rem;
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--color-bg);
+  color: var(--color-primary);
+  font-weight: 550;
+  cursor: pointer;
+}
+.draft-version button:hover { border-color: var(--color-border-hover); background: var(--color-primary-50); }
+.compared-draft {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: .375rem 1rem;
+  width: 100%;
+  margin: 0;
+  padding: .75rem .875rem;
+  border-radius: var(--radius-sm);
+  background: var(--color-paper);
+}
+.compared-draft dt { color: var(--color-text-secondary); }
+.compared-draft dd { margin: 0; color: var(--color-text-primary); white-space: pre-wrap; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+.draft-version-enter-active, .draft-version-leave-active { transition: opacity var(--duration-base) var(--ease-standard), transform var(--duration-base) var(--ease-standard); }
+.draft-version-enter-from, .draft-version-leave-to { opacity: 0; transform: translateY(-3px); }
+@media (prefers-reduced-motion: reduce) {
+  .draft-version-enter-active, .draft-version-leave-active { transition: none; }
+}
+
+.overdue-warning,
+.notice,
+.load-error {
+  margin: 0;
+  padding: .625rem .875rem;
+  border: 1px solid var(--color-status-success-border);
+  border-radius: var(--radius-sm);
+  background: var(--color-status-success-bg);
+  color: var(--color-status-success-fg);
+  font-size: .875rem;
+  line-height: 1.6;
+}
+.overdue-warning { border-color: var(--color-status-warning-border); background: var(--color-status-warning-bg); color: var(--color-status-warning-fg); }
+.load-error { border-color: var(--color-status-danger-border); background: var(--color-status-danger-bg); color: var(--color-status-danger-fg); }
+.load-error, .final-status { display: flex; flex-wrap: wrap; align-items: center; gap: .25rem 1rem; }
+.final-status { justify-content: space-between; }
+.load-error :is(button, a), .final-status a {
+  padding-block: .25rem;
+  color: var(--color-primary);
+  font-weight: 550;
   text-decoration: underline;
   text-underline-offset: .2em;
-  padding-block: .35rem;
-}
-
-.post-submit {
-  display: grid;
-  gap: 0.6rem;
-  padding: 1rem;
-  border: 1px solid #d8e0e6;
-  border-left: 4px solid #28642d;
-  background: #f4faf5;
-}
-
-.post-submit h3 {
-  margin: 0;
-  color: #1f4d24;
-  font-family: var(--font-display);
-  font-size: 0.95rem;
-}
-
-.post-submit p {
-  margin: 0;
-  color: #4b5966;
-  font-size: 0.75rem;
-  line-height: 1.65;
-}
-
-.post-submit button {
-  justify-self: start;
-  padding: 0.5rem 0.875rem;
-  border: 1px solid #1b4f8a;
-  border-radius: 0.3rem;
-  background: #1b4f8a;
-  color: white;
-  font-weight: 650;
   cursor: pointer;
 }
+.workspace-page > p[tabindex='-1']:not(.load-error) { margin: 0; color: var(--color-text-secondary); font-size: .875rem; }
+[data-show-original] { justify-self: start; min-height: 2rem; color: var(--color-primary); font-size: .875rem; font-weight: 550; cursor: pointer; }
+[data-show-original]:hover { text-decoration: underline; text-underline-offset: .25em; }
 
-.post-submit button:disabled {
-  border-color: #d8dee3;
-  background: #f2f4f6;
-  color: #a3adb6;
-  cursor: not-allowed;
+/* 更正入口与上方只读意见同一层级，组件本身仍由学校端和平台共用 */
+#review-corrections { border-color: var(--color-border); border-radius: var(--radius-md); color: var(--color-text-body); font-size: .875rem; line-height: 1.6; }
+#review-corrections :deep(> h2) { color: var(--color-text-strong); font-size: 1rem; }
+#review-corrections :deep(.work-empty) { padding: 0; text-align: left; }
+#review-corrections :deep([data-action='request-real-correction']) {
+  min-height: var(--control-height);
+  padding: 0 .875rem;
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--color-bg);
+  font-weight: 550;
 }
+#review-corrections :deep([data-action='request-real-correction']:enabled:hover) { border-color: var(--color-border-hover); background: var(--color-primary-50); }
+
+/* 仅演示模式 */
+.task-context, .autosave-indicator { margin: 0; color: var(--color-text-secondary); font-size: .8125rem; }
+.autosave-indicator { text-align: right; }
+.post-submit {
+  display: grid;
+  gap: .5rem;
+  padding: 1rem;
+  border: 1px solid var(--color-status-success-border);
+  border-radius: var(--radius-md);
+  background: var(--color-bg);
+}
+.post-submit h3 { margin: 0; color: var(--color-text-strong); font-size: 1rem; font-weight: 600; }
+.post-submit p { margin: 0; color: var(--color-text-body); font-size: .875rem; line-height: 1.65; }
+.post-submit button {
+  justify-self: start;
+  min-height: var(--control-height);
+  padding: 0 .875rem;
+  border: 1px solid var(--color-primary);
+  border-radius: var(--radius-sm);
+  background: var(--color-primary);
+  color: var(--color-text-inverse);
+  font-size: .875rem;
+  font-weight: 550;
+  cursor: pointer;
+}
+.post-submit button:disabled { border-color: var(--color-border); background: var(--color-fill); color: var(--color-text-disabled); cursor: not-allowed; }
 
 .dialog-backdrop {
   position: fixed;
@@ -917,9 +975,8 @@ watch([() => route.query.task_id, () => auth.user?.id, () => auth.user?.tenantId
   display: grid;
   place-items: center;
   padding: 1rem;
-  background: color-mix(in srgb, #0d2b47 50%, transparent);
+  background: var(--color-overlay);
 }
-
 .action-dialog {
   display: grid;
   width: min(30rem, 100%);
@@ -927,92 +984,108 @@ watch([() => route.query.task_id, () => auth.user?.id, () => auth.user?.tenantId
   max-height: calc(100dvh - 2rem);
   overflow: auto;
   overflow-wrap: anywhere;
-  gap: 1rem;
-  padding: 1.25rem;
-  border-radius: 0.5rem;
-  background: #fff;
-  box-shadow: 0 0.5rem 2rem rgb(13 43 71 / 35%);
+  gap: .875rem;
+  padding: 1.25rem 1.5rem;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-bg);
+  box-shadow: var(--shadow-lg);
 }
-
-.submit-summary {
-  display: flex;
-  flex-wrap: wrap;
-  gap: .5rem 1rem;
-  font-size: .9375rem;
+.action-dialog :is(h2, p) { margin: 0; }
+.action-dialog h2 {
+  color: var(--color-text-strong);
+  font-size: 1.125rem;
+  font-weight: 600;
   line-height: 1.5;
 }
-.submit-summary strong { width: 100%; }
-.submit-summary span { color: var(--color-primary); font-weight: 600; }
-
-.action-dialog h2,
 .action-dialog p {
-  margin: 0;
-}
-
-.action-dialog h2 {
-  color: #1f2d3a;
-  font-family: var(--font-display);
-  font-size: 1.125rem;
-}
-
-.action-dialog p {
-  color: #4b5966;
-  font-size: 0.78rem;
+  color: var(--color-text-body);
+  font-size: .875rem;
   line-height: 1.65;
 }
-
-.action-dialog__error {
-  color: #b03232 !important;
+.action-dialog .action-dialog__error {
+  padding: .5rem .75rem;
+  border: 1px solid var(--color-status-danger-border);
+  border-radius: var(--radius-sm);
+  background: var(--color-status-danger-bg);
+  color: var(--color-status-danger-fg);
 }
-
-.reason-field {
-  display: grid;
-  gap: 0.35rem;
-}
-
-.reason-field span {
-  color: #4b5965;
-  font-size: 0.72rem;
-  font-weight: 650;
-}
-
-.reason-field textarea {
-  width: 100%;
-  padding: 0.65rem;
-  border: 1px solid #cbd4dc;
-  border-radius: 0.3rem;
-  background: #fbfcfe;
-  resize: vertical;
-  line-height: 1.6;
-}
-
 .action-dialog footer {
   display: flex;
-  gap: 0.5rem;
+  flex-wrap: wrap;
+  gap: .5rem;
   justify-content: flex-end;
+  margin-top: .25rem;
 }
-
 .action-dialog button {
-  padding: 0.5rem 0.875rem;
-  border: 1px solid var(--color-border);
-  border-radius: 0.3rem;
-  background: #fff;
-  color: #3a4a58;
-  font-weight: 650;
+  min-height: var(--control-height);
+  padding: 0 .875rem;
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--color-bg);
+  color: var(--color-text-body);
+  font-size: .875rem;
+  font-weight: 550;
   cursor: pointer;
+  transition: border-color var(--duration-fast), background-color var(--duration-fast);
 }
+.action-dialog button:enabled:hover { border-color: var(--color-border-hover); }
 
-.action-dialog button[data-action='confirm-submit-review'],
-.action-dialog button[data-action='confirm-correction'] {
-  border-color: #1b4f8a;
-  background: #1b4f8a;
-  color: #fff;
+.submit-summary {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: baseline;
+  gap: .375rem 1.25rem;
+  padding: .75rem .875rem;
+  border-radius: var(--radius-sm);
+  background: var(--color-fill);
+  color: var(--color-text-primary);
+  font-size: .875rem;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.5;
+}
+.submit-summary strong { grid-column: 1 / -1; color: var(--color-text-strong); font-size: .9375rem; font-weight: 600; }
+.submit-summary span { font-weight: 550; }
+.submit-summary span:first-of-type { color: var(--color-primary); font-size: 1rem; }
+.action-dialog .zero-notice { color: var(--color-warning); font-weight: 550; }
+.reason-field { display: grid; gap: .375rem; }
+.reason-field span { color: var(--color-text-primary); font-size: .875rem; font-weight: 550; }
+.reason-field textarea {
+  width: 100%;
+  padding: .625rem;
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--color-paper);
+  font-size: .875rem;
+  line-height: 1.7;
+  resize: vertical;
+}
+.reason-field textarea:focus-visible { border-color: var(--color-focus); outline-offset: 0; }
+.action-dialog button:is([data-action='confirm-submit-review'], [data-action='confirm-correction']) {
+  border-color: var(--color-primary);
+  background: var(--color-primary);
+  color: var(--color-text-inverse);
+}
+.action-dialog button:is([data-action='confirm-submit-review'], [data-action='confirm-correction']):enabled:hover {
+  border-color: var(--color-primary-hover);
+  background: var(--color-primary-hover);
 }
 
 .action-dialog button:disabled {
-  border-color: #d8dee3;
-  background: #f2f4f6;
-  color: #a3adb6;
+  border-color: var(--color-border);
+  background: var(--color-fill);
+  color: var(--color-text-disabled);
   cursor: not-allowed;
+}
+@media (max-width: 640px) {
+  .action-dialog { padding: 1rem; }
+  .action-dialog footer button { flex: 1 1 auto; min-height: var(--control-height-touch); }
+  /* 返回与状态占一行，题名另起一行 */
+  .review-heading { gap: .125rem .75rem; }
+  .review-heading h1 { order: 1; flex-basis: 100%; font-size: 1.125rem; }
+  .review-heading .review-meta { order: 2; }
+  .review-heading a { min-height: 2.5rem; margin-right: auto; }
+  .jumps :is(a, button), .retry-save button { min-height: 2.5rem; }
+  .draft-version button { width: 100%; min-height: var(--control-height-touch); }
 }
 </style>

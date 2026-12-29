@@ -232,41 +232,61 @@ onBeforeUnmount(() => { listGeneration++ })
 </template>
 
 <style scoped>
-.tasks-page__notice {
-  margin: 0;
-  padding: .6rem .75rem;
-  background: var(--color-primary-soft);
-  color: var(--color-primary-active);
-  font-size: .875rem;
-}
-.tasks-page__error button { text-decoration: underline; }
-
-
 .tasks-page {
   display: grid;
-  grid-template-columns: minmax(0,1fr);
+  grid-template-columns: minmax(0, 1fr);
   min-width: 0;
-  gap: clamp(.5rem,1vw,.85rem);
+  gap: .75rem;
 }
-
+.tasks-page > p {
+  margin: 0;
+  font-size: .875rem;
+  line-height: 1.55;
+}
+.tasks-page__notice,
 .tasks-page__error {
-  margin: 0;
-  padding: 0.6rem 0.75rem;
-  background: #fbeaea;
-  color: #b03232;
-  font-size: 0.72rem;
+  padding: .625rem .875rem;
+  border: 1px solid var(--color-status-info-border);
+  border-radius: var(--radius-sm);
+  background: var(--color-status-info-bg);
+  color: var(--color-status-info-fg);
 }
-
+.tasks-page__error {
+  border-color: var(--color-status-danger-border);
+  background: var(--color-status-danger-bg);
+  color: var(--color-status-danger-fg);
+}
+.tasks-page__error button {
+  margin-left: .5rem;
+  font-weight: 550;
+  text-decoration: underline;
+  text-underline-offset: .2em;
+  cursor: pointer;
+}
 .tasks-page__loading {
-  margin: 0;
-  padding: 0.6rem 0.75rem;
-  color: #7c8993;
-  font-size: 0.72rem;
+  padding: 2.5rem 1rem;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-bg);
+  color: var(--color-text-secondary);
+  text-align: center;
 }
-
-.tab-label { font-weight:inherit; }
-.clear-search { color:var(--color-primary); cursor:pointer; padding:.5rem; }
-@media(max-width:900px) {
-  .task-tabs { width:100%; display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:0; border-bottom:1px solid #dce4ee; }
+.tab-label { font-weight: inherit; }
+.task-tabs button:disabled { color: var(--color-text-disabled); cursor: default; }
+.clear-search {
+  padding: .5rem;
+  color: var(--color-primary);
+  font-weight: 550;
+  cursor: pointer;
+}
+.clear-search:hover { text-decoration: underline; text-underline-offset: .25em; }
+/* 六个分组同屏可见，不靠横向滚动寻找待办 */
+@media (max-width: 640px) {
+  .task-tabs {
+    display: grid;
+    width: 100%;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 0;
+  }
 }
 </style>

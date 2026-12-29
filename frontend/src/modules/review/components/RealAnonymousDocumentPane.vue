@@ -74,7 +74,7 @@ watch([() => props.taskId, retry], async ([taskId], _, onCleanup) => {
   <section id="review-document" tabindex="-1" class="real-document" aria-label="匿名论文阅读区"
     @keydown="controls?.turnByKey($event)">
     <header>
-      <h2>匿名论文</h2>
+      <h2>匿名论文 <small>身份已隔离</small></h2>
       <span>仅限本人评阅，请勿转发或公开</span>
       <a href="#review-form-title">转到评分</a>
       <a v-if="url" :href="page > 1 ? url + '#page=' + page : url" target="_blank"
@@ -103,35 +103,54 @@ watch([() => props.taskId, retry], async ([taskId], _, onCleanup) => {
   display: grid;
   grid-template-rows: auto auto minmax(0, 1fr);
   border: 1px solid var(--color-border);
-  background: #e4ebf2;
+  border-radius: var(--radius-md);
+  background: var(--color-page);
+  overflow: hidden;
 }
-header, .tools { display: flex; align-items: center; flex-wrap: wrap; background: white; }
-header { gap: .35rem 1rem; padding: .65rem 1rem .25rem; }
-h2 { font-size: .95rem; font-weight: 650; }
-header span { color: #53636f; font-size: .75rem; margin-right: auto; }
-p, [role='alert'] { padding: .75rem 1rem; font-size: .8125rem; color: #53636f; }
-[role='alert'] button { cursor: pointer; font-weight: 600; }
-a, button { color: var(--color-primary); font-size: .8125rem; }
-a:hover { text-decoration: underline; }
+.real-document:focus-visible, .real-document :deep(.surface:focus-visible) { outline-offset: -2px; }
+header, .tools { display: flex; align-items: center; flex-wrap: wrap; background: var(--color-bg); }
+/* 左侧竖线只表示身份隔离边界 */
+header { gap: .125rem 1rem; padding: .5rem 1rem .25rem; box-shadow: inset 3px 0 var(--color-blind-rail); }
+h2 { display: flex; flex-wrap: wrap; align-items: center; gap: .25rem .5rem; margin: 0; color: var(--color-text-strong); font-size: 1rem; font-weight: 600; }
+h2 small {
+  padding: .0625rem .5rem;
+  border-radius: var(--radius-xs);
+  background: var(--color-blind-rail-soft);
+  color: var(--color-blind-rail);
+  font-size: .75rem;
+  font-weight: 550;
+  line-height: 1.25rem;
+}
+header span { margin-right: auto; color: var(--color-text-secondary); font-size: .75rem; }
+p, [role='alert'] { margin: 0; padding: .75rem 1rem; color: var(--color-text-secondary); font-size: .875rem; }
+[role='alert'] { color: var(--color-danger); }
+[role='alert'] button { margin-left: .5rem; font-weight: 550; text-decoration: underline; text-underline-offset: .2em; cursor: pointer; }
+header a { display: inline-flex; align-items: center; min-height: 2rem; }
+a, [role='alert'] button { color: var(--color-primary); font-size: .8125rem; }
+a:hover { color: var(--color-primary-active); text-decoration: underline; text-underline-offset: .25em; }
 .tools {
   justify-content: space-between;
-  padding: .25rem .65rem .5rem;
+  padding: .125rem .625rem .5rem;
   border-bottom: 1px solid var(--color-border);
-  font-size: .82rem;
-  color: #475d76;
+  box-shadow: inset 3px 0 var(--color-blind-rail);
+  color: var(--color-text-body);
+  font-size: .8125rem;
 }
+.real-document :deep(.surface) { padding: .75rem; }
 @media (max-width: 999.98px) {
   .real-document { height: 74dvh; min-height: 22rem; }
   .real-document :deep(.surface) { overscroll-behavior-y: auto; }
 }
 @media (max-width: 480px) {
-  header { padding: .45rem .65rem .15rem; gap: .35rem .8rem; }
-  h2 { margin-right: auto; }
-  header span { flex-basis: 100%; order: 1; }
-  .tools { padding: .15rem .25rem .35rem; }
-  .tools :deep(button) { min-width: 2rem; min-height: 2.25rem; }
-  .tools :deep(input) { width: 2.8rem; min-height: 2rem; font-size: 1rem; }
+  header { gap: 0 .875rem; padding: .5rem .75rem 0; }
+  h2 { flex-basis: 100%; }
+  header span { flex-basis: 100%; }
+  header a { min-height: 2.5rem; }
+  .tools { padding: 0 .375rem .375rem; }
+  .tools :deep(button) { min-width: 2rem; }
+  .tools :deep(input) { width: 2.8rem; font-size: 1rem; }
   .tools :deep(.paging), .tools :deep(.zoom) { gap: .05rem; }
+  .real-document :deep(.surface) { padding: .25rem; }
 }
 @media (max-width: 345px) {
   .tools { justify-content: center; }

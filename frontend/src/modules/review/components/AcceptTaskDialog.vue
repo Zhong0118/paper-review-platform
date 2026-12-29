@@ -54,16 +54,19 @@ async function confirm() {
     <section class="action-dialog" role="dialog" aria-modal="true" aria-labelledby="accept-dialog-title"
       @keydown.esc.prevent="cancel" @keydown.tab.prevent="moveFocus">
       <h2 id="accept-dialog-title">确认接受评审任务？</h2>
-      <p>任务 <strong>{{ task.anonymousId }}</strong> · {{ task.anonymousTitle }}</p>
-      <p v-if="demoEnabled">
-        评阅截止 <time>{{ task.dueAt || '未配置' }}</time>
-        <template v-if="task.fee != null"> · 费用 <strong>¥ {{ task.fee.toFixed(2) }}</strong></template>
-      </p>
-      <p v-else>
-        接单截止（北京时间） <time>{{ task.acceptBy || '未配置' }}</time>
-        <span v-if="task.overdue">（已逾期，仍可接受）</span><br>
-        评阅期限 · {{ reviewPeriod(task.reviewDays) }}
-      </p>
+      <div class="dialog-subject">
+        <span>匿名任务 <code>{{ task.anonymousId }}</code></span>
+        <strong>{{ task.anonymousTitle }}</strong>
+        <span v-if="demoEnabled">
+          评阅截止 <time>{{ task.dueAt || '未配置' }}</time>
+          <template v-if="task.fee != null"> · 费用 ¥ {{ task.fee.toFixed(2) }}</template>
+        </span>
+        <template v-else>
+          <span>接单截止（北京时间） <time>{{ task.acceptBy || '未配置' }}</time>
+            <em v-if="task.overdue">已逾期，仍可接受</em></span>
+          <span>评阅期限 · {{ reviewPeriod(task.reviewDays) }}</span>
+        </template>
+      </div>
       <p>接受即确认不存在应回避的关系，并同意遵守双盲评阅约定。仅可阅读匿名版论文，不得披露评审内容或联系作者。</p>
       <p v-if="error" class="action-dialog__error" role="alert">{{ error }}</p>
       <footer>
@@ -84,70 +87,95 @@ async function confirm() {
   display: grid;
   place-items: center;
   padding: 1rem;
-  background: color-mix(in srgb, #0d2b47 50%, transparent);
+  background: var(--color-overlay);
 }
-
 .action-dialog {
   display: grid;
   width: min(30rem, 100%);
+  min-width: 0;
   max-height: calc(100dvh - 2rem);
   overflow: auto;
   overflow-wrap: anywhere;
-  gap: 1rem;
-  padding: 1.25rem;
-  border-radius: 0.5rem;
-  background: #fff;
-  box-shadow: 0 0.5rem 2rem rgb(13 43 71 / 35%);
+  gap: .875rem;
+  padding: 1.25rem 1.5rem;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-bg);
+  box-shadow: var(--shadow-lg);
 }
-
-.action-dialog h2,
-.action-dialog p {
-  margin: 0;
-}
-
+.action-dialog :is(h2, p) { margin: 0; }
 .action-dialog h2 {
-  color: #1f2d3a;
-  font-family: var(--font-display);
+  color: var(--color-text-strong);
   font-size: 1.125rem;
+  font-weight: 600;
+  line-height: 1.5;
 }
-
 .action-dialog p {
-  color: #4b5966;
-  font-size: 0.875rem;
+  color: var(--color-text-body);
+  font-size: .875rem;
   line-height: 1.65;
 }
-
-.action-dialog__error {
-  color: #b03232 !important;
+.action-dialog .action-dialog__error {
+  padding: .5rem .75rem;
+  border: 1px solid var(--color-status-danger-border);
+  border-radius: var(--radius-sm);
+  background: var(--color-status-danger-bg);
+  color: var(--color-status-danger-fg);
 }
-
 .action-dialog footer {
   display: flex;
-  gap: 0.5rem;
-  justify-content: flex-end;
   flex-wrap: wrap;
+  gap: .5rem;
+  justify-content: flex-end;
+  margin-top: .25rem;
 }
-
 .action-dialog button {
-  padding: 0.5rem 0.875rem;
-  border: 1px solid var(--color-border);
-  border-radius: 0.3rem;
-  background: #fff;
-  color: #3a4a58;
-  font-weight: 650;
+  min-height: var(--control-height);
+  padding: 0 .875rem;
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--color-bg);
+  color: var(--color-text-body);
+  font-size: .875rem;
+  font-weight: 550;
   cursor: pointer;
+  transition: border-color var(--duration-fast), background-color var(--duration-fast);
 }
+.action-dialog button:enabled:hover { border-color: var(--color-border-hover); }
+
+.dialog-subject {
+  display: grid;
+  gap: .25rem;
+  padding: .75rem .875rem;
+  border-radius: var(--radius-sm);
+  background: var(--color-fill);
+  color: var(--color-text-body);
+  font-size: .875rem;
+  line-height: 1.55;
+  font-variant-numeric: tabular-nums;
+}
+.dialog-subject strong { color: var(--color-text-strong); font-weight: 600; }
+.dialog-subject code { font-family: var(--font-data); font-size: .8125rem; }
+.dialog-subject em { margin-left: .5rem; color: var(--color-warning); font-style: normal; font-weight: 550; }
 
 .action-dialog button[data-action='confirm-accept-task'] {
   border-color: var(--color-primary);
   background: var(--color-primary);
-  color: #fff;
+  color: var(--color-text-inverse);
+}
+.action-dialog button[data-action='confirm-accept-task']:enabled:hover {
+  border-color: var(--color-primary-hover);
+  background: var(--color-primary-hover);
 }
 
 .action-dialog button:disabled {
-  border-color: #d8dee3;
-  background: #f2f4f6;
-  color: #a3adb6;
+  border-color: var(--color-border);
+  background: var(--color-fill);
+  color: var(--color-text-disabled);
   cursor: not-allowed;
+}
+@media (max-width: 640px) {
+  .action-dialog { padding: 1rem; }
+  .action-dialog footer button { flex: 1 1 auto; min-height: var(--control-height-touch); }
 }
 </style>

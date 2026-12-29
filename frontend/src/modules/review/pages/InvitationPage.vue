@@ -166,7 +166,7 @@ async function confirmReject() {
     :background-locked="acceptOpen || rejectOpen"
     :user-name="auth.user?.displayName ?? '周明远教授'"
   >
-    <div class="invite-page" :class="{ live: !demoEnabled }">
+    <div class="invite-page">
       <PageHeader v-if="demoEnabled"
         eyebrow="PAGE-009 · REVIEW INVITATION"
         title="评审邀请"
@@ -191,11 +191,11 @@ async function confirmReject() {
 
       <section v-else class="invite-sheet">
         <div class="invite-sheet__head">
-          <h2>匿名任务 {{ task.anonymousId }}</h2>
+          <h2>匿名任务 <code>{{ task.anonymousId }}</code></h2>
           <mark data-status="INVITED">待接受</mark>
         </div>
         <dl>
-          <div>
+          <div class="invite-sheet__title">
             <dt>匿名题目</dt>
             <dd>{{ task.anonymousTitle }}</dd>
           </div>
@@ -246,7 +246,6 @@ async function confirmReject() {
         </p>
         <p v-else class="invite-sheet__hint">接单后可阅读匿名稿，学生和导师身份始终隐藏。</p>
 
-
         <footer>
           <button
             class="invite-sheet__quiet"
@@ -283,7 +282,10 @@ async function confirmReject() {
           @keydown="handleRejectKeydown"
         >
           <h2 id="reject-dialog-title">拒绝该评审邀请？</h2>
-          <p v-if="task">{{ task.anonymousId }} · {{ task.anonymousTitle }}</p>
+          <div v-if="task" class="dialog-subject">
+            <span>匿名任务 <code>{{ task.anonymousId }}</code></span>
+            <strong>{{ task.anonymousTitle }}</strong>
+          </div>
           <p>拒绝后该任务将退回平台重新派单。为避免影响评审进度，请选择拒绝原因。</p>
           <label>
             <span>拒绝原因（必选）</span>
@@ -330,148 +332,135 @@ async function confirmReject() {
 <style scoped>
 .invite-page {
   display: grid;
+  width: 100%;
   min-width: 0;
-  gap: 1rem;
+  max-width: 56rem;
+  margin-inline: auto;
+  gap: .875rem;
 }
-
-.live { max-width: 56rem; margin-inline: auto; gap: .85rem; }
-.live .invite-sheet { min-width: 0; border-radius: .5rem; overflow-wrap: anywhere; }
-.live .invite-sheet dt, .live .invite-sheet dd, .live .invite-sheet__disclosure,
-.live .invite-sheet__hint, .live .invite-sheet footer button, .live .invite-page__empty, .live .invite-page__error {
-  font-size: .875rem;
-  line-height: 1.55;
-}
-.live .invite-sheet dt { color: #52677f; }
-.live .invite-sheet dl div:first-child dd { font-size: 1rem; color: #192d43; font-weight: 600; }
-.live .invite-sheet__head mark { font-size: .8rem; }
-.live .overdue { display: inline-block; color: #99500b; margin-inline-start: .45rem; }
-
-.invite-page__error {
-  margin: 0;
-  padding: 0.6rem 0.75rem;
-  background: #fbeaea;
-  color: #b03232;
-  font-size: 0.72rem;
-}
-
+.invite-page__error,
 .invite-page__loading,
 .invite-page__empty {
   margin: 0;
-  padding: 0.6rem 0.75rem;
-  color: #7c8993;
-  font-size: 0.72rem;
+  padding: .75rem 1rem;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-bg);
+  color: var(--color-text-secondary);
+  font-size: .875rem;
+  line-height: 1.6;
 }
-
-.invite-page__empty a {
-  color: #1b4f8a;
+.invite-page__error {
+  border-color: var(--color-status-danger-border);
+  background: var(--color-status-danger-bg);
+  color: var(--color-status-danger-fg);
+}
+:is(.invite-page__error, .invite-page__empty) a {
+  color: var(--color-primary);
+  font-weight: 550;
+  text-decoration: underline;
+  text-underline-offset: .2em;
 }
 
 .invite-sheet {
-  padding: 1.25rem;
-  border: 1px solid #d8e0e6;
-  background: #fff;
+  min-width: 0;
+  padding: 1.25rem 1.5rem;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-bg);
+  color: var(--color-text-body);
+  font-size: .875rem;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
 }
-
 .invite-sheet__head {
   display: flex;
-  gap: 0.75rem;
+  gap: .75rem;
   align-items: center;
   justify-content: space-between;
 }
-
 .invite-sheet__head h2 {
   margin: 0;
-  color: #1f2d3a;
-  font-family: var(--font-display);
-  font-size: 1.05rem;
+  color: var(--color-text-secondary);
+  font-size: .875rem;
+  font-weight: 400;
 }
-
+.invite-sheet__head code {
+  margin-left: .25rem;
+  color: var(--color-text-strong);
+  font-family: var(--font-data);
+  font-weight: 600;
+}
 .invite-sheet__head mark {
-  padding: 0.18rem 0.4rem;
-  border-radius: 0.25rem;
-  background: #eef5fc;
-  color: #1b4f8a;
-  font-size: 0.68rem;
+  flex-shrink: 0;
+  padding: .0625rem .5rem;
+  border: 1px solid var(--color-status-warning-border);
+  border-radius: var(--radius-xs);
+  background: var(--color-status-warning-bg);
+  color: var(--color-status-warning-fg);
+  font-size: .75rem;
+  font-weight: 550;
+  line-height: 1.25rem;
 }
 
-.invite-sheet dl {
-  margin: 0.9rem 0 0;
-}
-
+.invite-sheet dl { margin: .5rem 0 0; }
 .invite-sheet dl div {
   display: grid;
-  grid-template-columns: 8rem 1fr;
-  gap: 0.75rem;
-  padding: 0.6rem 0;
-  border-bottom: 1px solid #e5eaee;
+  grid-template-columns: 10.5rem minmax(0, 1fr);
+  gap: .75rem;
+  padding: .625rem 0;
+  border-bottom: 1px solid var(--color-border-subtle);
 }
-
-.invite-sheet dt {
-  color: #74818c;
-  font-size: 0.72rem;
+.invite-sheet dt { color: var(--color-text-secondary); }
+.invite-sheet dd { margin: 0; color: var(--color-text-primary); font-variant-numeric: tabular-nums; }
+/* 题名是首要识别信息，单独占一行 */
+.invite-sheet dl .invite-sheet__title { display: block; padding-top: 0; }
+.invite-sheet__title dt { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.invite-sheet__title dd {
+  color: var(--color-text-strong);
+  font-family: var(--font-display);
+  font-size: 1.25rem;
+  font-weight: 600;
+  line-height: 1.5;
 }
+.invite-sheet dd strong { font-weight: 600; }
+.invite-sheet__fee-note { margin-left: .5rem; color: var(--color-text-secondary); font-size: .8125rem; }
+.overdue { display: inline-block; margin-inline-start: .5rem; color: var(--color-warning); font-weight: 550; }
 
-.invite-sheet dd {
-  margin: 0;
-  color: #344550;
-  font-size: 0.75rem;
-  line-height: 1.6;
-}
-
-.invite-sheet dd strong {
-  color: #1b4f8a;
-}
-
-.invite-sheet__fee-note {
-  margin-left: 0.5rem;
-  color: #7c8993;
-  font-size: 0.68rem;
-}
-
-.invite-sheet__disclosure {
-  display: flex;
-  gap: 0.4rem;
-  align-items: center;
-  margin-top: 0.9rem;
-  color: #4c5b67;
-  font-size: 0.72rem;
-}
-
+.invite-sheet__disclosure { margin: 1rem 0 0; }
 .invite-sheet__hint {
-  margin: 0.9rem 0 0;
-  padding: 0.6rem 0.75rem;
-  background: #f6f8fa;
-  border-left: 3px solid #9db4c9;
-  color: #586874;
-  font-size: 0.7rem;
-  line-height: 1.6;
+  margin: .75rem 0 0;
+  padding: .5rem .75rem;
+  border-left: 3px solid var(--color-blind-rail);
+  background: var(--color-blind-rail-soft);
+  color: var(--color-text-body);
 }
-
 .invite-sheet footer {
   display: flex;
-  gap: 0.5rem;
+  gap: .5rem;
   justify-content: flex-end;
-  margin-top: 1.1rem;
+  margin-top: 1.25rem;
 }
-
 .invite-sheet footer button {
-  padding: 0.5rem 0.875rem;
-  border-radius: 0.3rem;
-  font-size: 0.75rem;
-  font-weight: 650;
+  min-height: var(--control-height);
+  padding: 0 .875rem;
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--color-bg);
+  color: var(--color-text-body);
+  font-weight: 550;
   cursor: pointer;
+  transition: border-color var(--duration-fast), background-color var(--duration-fast);
 }
-
-.invite-sheet__quiet {
-  border: 1px solid #b8c4ce;
-  background: #fff;
-  color: #4c5b67;
+.invite-sheet footer .invite-sheet__quiet:hover { border-color: var(--color-border-hover); }
+.invite-sheet footer .invite-sheet__primary {
+  border-color: var(--color-primary);
+  background: var(--color-primary);
+  color: var(--color-text-inverse);
 }
-
-.invite-sheet__primary {
-  border: 1px solid #1b4f8a;
-  background: #1b4f8a;
-  color: #fff;
+.invite-sheet footer .invite-sheet__primary:hover {
+  border-color: var(--color-primary-hover);
+  background: var(--color-primary-hover);
 }
 
 .dialog-backdrop {
@@ -481,114 +470,122 @@ async function confirmReject() {
   display: grid;
   place-items: center;
   padding: 1rem;
-  background: color-mix(in srgb, #0d2b47 50%, transparent);
+  background: var(--color-overlay);
 }
-
 .action-dialog {
   display: grid;
   width: min(30rem, 100%);
-  gap: 1rem;
-  padding: 1.25rem;
-  border-radius: 0.5rem;
-  background: #fff;
-  box-shadow: 0 0.5rem 2rem rgb(13 43 71 / 35%);
+  min-width: 0;
+  max-height: calc(100dvh - 2rem);
+  overflow: auto;
+  overflow-wrap: anywhere;
+  gap: .875rem;
+  padding: 1.25rem 1.5rem;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-bg);
+  box-shadow: var(--shadow-lg);
 }
-
-.action-dialog h2,
-.action-dialog p {
-  margin: 0;
-}
-
+.action-dialog :is(h2, p) { margin: 0; }
 .action-dialog h2 {
-  color: #1f2d3a;
-  font-family: var(--font-display);
+  color: var(--color-text-strong);
   font-size: 1.125rem;
+  font-weight: 600;
+  line-height: 1.5;
 }
-
-.action-dialog p,
-.action-dialog label {
-  color: #4b5966;
-  font-size: 0.78rem;
+.action-dialog p {
+  color: var(--color-text-body);
+  font-size: .875rem;
   line-height: 1.65;
 }
+.action-dialog .action-dialog__error {
+  padding: .5rem .75rem;
+  border: 1px solid var(--color-status-danger-border);
+  border-radius: var(--radius-sm);
+  background: var(--color-status-danger-bg);
+  color: var(--color-status-danger-fg);
+}
+.action-dialog footer {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .5rem;
+  justify-content: flex-end;
+  margin-top: .25rem;
+}
+.action-dialog button {
+  min-height: var(--control-height);
+  padding: 0 .875rem;
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--color-bg);
+  color: var(--color-text-body);
+  font-size: .875rem;
+  font-weight: 550;
+  cursor: pointer;
+  transition: border-color var(--duration-fast), background-color var(--duration-fast);
+}
+.action-dialog button:enabled:hover { border-color: var(--color-border-hover); }
+
+.dialog-subject {
+  display: grid;
+  gap: .25rem;
+  padding: .75rem .875rem;
+  border-radius: var(--radius-sm);
+  background: var(--color-fill);
+  color: var(--color-text-body);
+  font-size: .875rem;
+  line-height: 1.55;
+  font-variant-numeric: tabular-nums;
+}
+.dialog-subject strong { color: var(--color-text-strong); font-weight: 600; }
+.dialog-subject code { font-family: var(--font-data); font-size: .8125rem; }
 
 .action-dialog label {
   display: grid;
-  gap: 0.35rem;
+  gap: .375rem;
+  color: var(--color-text-primary);
+  font-size: .875rem;
+  font-weight: 550;
 }
-
-.action-dialog select {
+.action-dialog :is(select, textarea) {
   width: 100%;
-  padding: 0.5rem 0.6rem;
-  border: 1px solid #cbd4dc;
-  border-radius: 0.3rem;
-  background: #fff;
-  color: #344550;
-  font-size: 0.75rem;
+  min-height: var(--control-height);
+  padding: .5rem .625rem;
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--color-bg);
+  color: var(--color-text-primary);
+  font-size: .875rem;
+  font-weight: 400;
+  line-height: 1.6;
 }
-
-.action-dialog .reject-detail {
-  display: grid;
-  gap: 0.35rem;
-}
-
-.action-dialog textarea {
-  width: 100%;
-  padding: 0.5rem 0.6rem;
-  border: 1px solid #cbd4dc;
-  border-radius: 0.3rem;
-  color: #344550;
-  font-size: 0.75rem;
-  font-family: inherit;
-}
-
-.action-dialog__error {
-  color: #b03232 !important;
-}
-
-.action-dialog footer {
-  display: flex;
-  gap: 0.5rem;
-  justify-content: flex-end;
-}
-
-.action-dialog button {
-  padding: 0.5rem 0.875rem;
-  border: 1px solid var(--color-border);
-  border-radius: 0.3rem;
-  background: #fff;
-  color: #3a4a58;
-  font-weight: 650;
-  cursor: pointer;
-}
-
+.action-dialog :is(select, textarea):hover { border-color: var(--color-border-hover); }
+.action-dialog :is(select, textarea):focus-visible { border-color: var(--color-focus); outline-offset: 0; }
+.action-dialog textarea { resize: vertical; }
+.action-dialog textarea::placeholder { color: var(--color-text-tertiary); opacity: 1; }
 .action-dialog button[data-action='confirm-reject-task'] {
-  border-color: #b03232;
-  background: #b03232;
-  color: #fff;
+  border-color: var(--color-danger);
+  background: var(--color-danger);
+  color: var(--color-text-inverse);
+}
+.action-dialog button[data-action='confirm-reject-task']:enabled:hover {
+  border-color: var(--color-danger-hover);
+  background: var(--color-danger-hover);
 }
 
 .action-dialog button:disabled {
-  border-color: #d8dee3;
-  background: #f2f4f6;
-  color: #a3adb6;
+  border-color: var(--color-border);
+  background: var(--color-fill);
+  color: var(--color-text-disabled);
   cursor: not-allowed;
 }
-
 @media (max-width: 640px) {
-  .live .invite-sheet { padding: 1rem; }
-  .live .invite-sheet dl { margin-top: .4rem; }
-  .invite-sheet dl div {
-    grid-template-columns: 1fr;
-    gap: 0.2rem;
-  }
-
-  .invite-sheet footer {
-    flex-direction: column-reverse;
-  }
-
-  .invite-sheet footer button {
-    width: 100%;
-  }
+  .action-dialog { padding: 1rem; }
+  .action-dialog footer button { flex: 1 1 auto; min-height: var(--control-height-touch); }
+  .action-dialog :is(select, textarea) { font-size: 1rem; }
+  .invite-sheet { padding: 1rem; }
+  .invite-sheet dl div { grid-template-columns: minmax(0, 1fr); gap: .125rem; }
+  .invite-sheet footer { flex-direction: column-reverse; }
+  .invite-sheet footer button { min-height: var(--control-height-touch); }
 }
 </style>

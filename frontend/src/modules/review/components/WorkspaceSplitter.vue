@@ -10,7 +10,7 @@ defineProps<{ reading?: boolean; submitted?: boolean }>()
 <style scoped>
 .workspace-splitter { display: grid; grid-template-columns: minmax(0, 1.7fr) minmax(20rem, .8fr); gap: 1rem; align-items: start; }
 .workspace-splitter > * { min-width: 0; }
-.workspace-splitter.submitted { grid-template-columns: minmax(0, 1fr); }
+.workspace-splitter.submitted { grid-template-columns: minmax(0, 1fr); gap: .875rem; }
 @media (min-width: 1000px) {
   .reading { grid-template-columns: minmax(0, 1.5fr) minmax(24rem, 1fr); }
   .reading .document { position: sticky; top: .75rem; height: calc(100dvh - 1.5rem); }

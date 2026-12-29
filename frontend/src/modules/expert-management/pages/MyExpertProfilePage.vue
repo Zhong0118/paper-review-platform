@@ -18,6 +18,7 @@ const notice = ref('')
 const editor = ref<HTMLFormElement>()
 const editButton = ref<HTMLButtonElement>()
 const stateLabel = { PENDING: '待审核', APPROVED: '已通过', REJECTED: '已退回' }
+const stateTone = { PENDING: 'warning', APPROVED: 'success', REJECTED: 'danger' }
 const tags = [{ field: 'research_directions', label: '研究方向' }, { field: 'keywords', label: '关键词' }] as const
 let generation = 0
 let requestKey = ''
@@ -126,24 +127,26 @@ void load()
           {{ latest?.status === 'REJECTED' ? '修改后重提' : '申请变更' }}
         </button>
       </header>
-      <p v-if="notice" role="status">{{ notice }}</p>
+      <p v-if="notice" class="notice" role="status">{{ notice }}</p>
       <p v-if="error && !draft" role="alert">{{ error }}</p>
-      <p v-if="busy && !profile" role="status">正在读取资料…</p>
+      <p v-if="busy && !profile" class="sheet loading" role="status">正在读取资料…</p>
       <template v-if="profile">
         <div class="sheet">
           <div class="identity">
             <strong>{{ profile.unit || '单位未填写' }} · {{ profile.title || '职称未填写' }}</strong>
-            <span>资格{{ stateLabel[profile.qualification_status] }}</span>
-            <span>{{ profile.service_status === 'AVAILABLE' ? '开放接单' : '已暂停接单' }}</span>
+            <span class="tag" :class="stateTone[profile.qualification_status]">资格{{ stateLabel[profile.qualification_status] }}</span>
+            <span class="tag" :class="{ success: profile.service_status === 'AVAILABLE' }">{{ profile.service_status === 'AVAILABLE' ? '开放接单' : '已暂停接单' }}</span>
           </div>
-          <p v-if="latest" class="decision">
-            资料申请{{ stateLabel[latest.status] }}<template v-if="pending">，审核通过前沿用当前资料</template>
+          <p v-if="latest" class="decision" :class="stateTone[latest.status]">
+            <strong>资料申请{{ stateLabel[latest.status] }}</strong><template v-if="pending">，审核通过前沿用当前资料</template>
             <template v-else> · {{ latest.reason }}</template>
           </p>
           <ProfileComparison :current="profile.current" :disciplines="profile.disciplines"
             :proposed="latest && latest.status !== 'APPROVED' ? latest.proposed : undefined" />
         </div>
-        <form v-if="draft" ref="editor" class="sheet" @submit.prevent="submit">
+        <form v-if="draft" ref="editor" class="sheet" aria-labelledby="profile-change-title" @submit.prevent="submit">
+          <h2 id="profile-change-title">申请变更</h2>
+          <p class="hint">提交后由平台审核，通过前沿用当前资料。</p>
           <fieldset :disabled="busy">
             <CatalogMultiSelect v-model="draft.discipline_codes" :options="profile.disciplines" label="一级学科 / 专业学位" />
             <div data-group="secondary_disciplines">
@@ -182,17 +185,50 @@ void load()
 </template>
 
 <style scoped>
-.profile { max-width:56rem; margin:auto; color:var(--color-text-primary); font-size:.9rem }
-.sheet { margin-top:1rem; background:var(--color-bg); padding:1rem; border:1px solid var(--color-border); border-radius:var(--radius-md) }
-.identity,.entry { display:flex; gap:.75rem; align-items:center; flex-wrap:wrap; overflow-wrap:anywhere }
-.identity strong { margin-right:auto }
-.identity,.decision { margin-bottom:.85rem }
-.decision { color:var(--color-primary-active); overflow-wrap:anywhere }
-fieldset { min-width:0 }
-.work-actions,footer { margin-top:1rem; justify-content:space-between }
-.entry { margin-top:.5rem }
-.entry select,.entry input { min-width:0; max-width:100%; flex:1 1 12rem; border:1px solid var(--color-border); padding:.45rem; border-radius:var(--radius-sm) }
-.entry button { color:var(--color-primary); cursor:pointer }
-[role=alert] { color:var(--color-danger); margin-top:.75rem }
-footer { justify-content:flex-end }
+.profile { max-width:56rem; margin:auto; color:var(--color-text-body); font-size:.875rem; line-height:1.6; }
+.sheet { margin-top:.875rem; padding:1.25rem 1.5rem; border:1px solid var(--color-border); border-radius:var(--radius-md); background:var(--color-bg); }
+.loading,.hint { color:var(--color-text-secondary); }
+h2 { color:var(--color-text-strong); font-size:1.125rem; font-weight:600; }
+.identity,.entry { display:flex; flex-wrap:wrap; align-items:center; gap:.5rem; overflow-wrap:anywhere; }
+.identity { margin-bottom:.875rem; }
+.identity strong { margin-right:auto; color:var(--color-text-strong); font-size:1rem; font-weight:600; }
+.tag { padding:.0625rem .5rem; border:1px solid var(--color-status-neutral-border); border-radius:var(--radius-xs); background:var(--color-status-neutral-bg); color:var(--color-status-neutral-fg); font-size:.75rem; font-weight:550; line-height:1.25rem; white-space:nowrap; }
+.notice,.decision { padding:.625rem .875rem; border:1px solid var(--color-status-info-border); border-radius:var(--radius-sm); background:var(--color-status-info-bg); color:var(--color-status-info-fg); overflow-wrap:anywhere; }
+.notice { margin-top:.875rem; }
+.decision { margin-bottom:.875rem; }
+.decision strong { font-weight:600; }
+:is(.tag,.decision).warning { border-color:var(--color-status-warning-border); background:var(--color-status-warning-bg); color:var(--color-status-warning-fg); }
+:is(.tag,.decision).success { border-color:var(--color-status-success-border); background:var(--color-status-success-bg); color:var(--color-status-success-fg); }
+:is(.tag,.decision).danger { border-color:var(--color-status-danger-border); background:var(--color-status-danger-bg); color:var(--color-status-danger-fg); }
+
+/* 变更表单：各组用分隔线区分，不在面板里再套框 */
+fieldset { min-width:0; }
+.sheet :deep(.catalog-multi) { margin-top:.875rem; padding:0; border:0; }
+.sheet :deep(.catalog-multi legend) { margin-bottom:.5rem; color:var(--color-text-strong); font-weight:600; }
+.sheet :deep(.catalog-multi__list) { max-height:12rem; padding:.25rem; border:1px solid var(--color-border); border-radius:var(--radius-sm); }
+.sheet :deep(.catalog-multi__list label) { border-radius:var(--radius-xs); cursor:pointer; }
+.sheet :deep(.catalog-multi__list label:hover) { background:var(--color-surface-hover); }
+.sheet :deep(input[type=checkbox]) { accent-color:var(--color-primary); }
+[data-group] { margin-top:1rem; padding-top:.5rem; border-top:1px solid var(--color-border-subtle); }
+.work-actions { justify-content:space-between; }
+.work-actions strong { color:var(--color-text-strong); font-weight:600; }
+.work-actions button:disabled { color:var(--color-text-disabled); cursor:default; }
+.entry { margin-top:.5rem; }
+.entry :is(select,input),.sheet :deep(.catalog-multi > input) { min-width:0; max-width:100%; height:var(--control-height); padding:0 .75rem; border:1px solid var(--color-border-strong); border-radius:var(--radius-sm); background:var(--color-bg); color:var(--color-text-primary); transition:border-color var(--duration-fast); }
+.entry :is(select,input) { flex:1 1 12rem; }
+.entry :is(select,input):hover,.sheet :deep(.catalog-multi > input:hover) { border-color:var(--color-border-hover); }
+.entry :is(select,input):focus-visible,.sheet :deep(.catalog-multi > input:focus-visible) { border-color:var(--color-focus); outline-offset:0; }
+.entry input::placeholder,.sheet :deep(.catalog-multi > input::placeholder) { color:var(--color-text-tertiary); opacity:1; }
+.entry button { min-height:2rem; padding:0 .25rem; border-radius:var(--radius-xs); color:var(--color-primary); cursor:pointer; }
+.entry button:enabled:hover { text-decoration:underline; text-underline-offset:.25em; }
+[role=alert] { margin-top:.875rem; padding:.625rem .875rem; border:1px solid var(--color-status-danger-border); border-radius:var(--radius-sm); background:var(--color-status-danger-bg); color:var(--color-status-danger-fg); }
+footer { justify-content:flex-end; margin-top:1.25rem; padding-top:1rem; border-top:1px solid var(--color-border); }
+@media(max-width:640px) {
+  .sheet { padding:1rem; }
+  .identity strong { flex-basis:100%; }
+  .entry :is(select,input),.sheet :deep(.catalog-multi > input) { height:var(--control-height-touch); font-size:1rem; }
+  .entry select { flex-basis:100%; }
+  .entry button { min-height:2.5rem; }
+  footer button { flex:1; min-height:var(--control-height-touch); }
+}
 </style>

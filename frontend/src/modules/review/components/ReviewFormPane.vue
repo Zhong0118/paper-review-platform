@@ -192,13 +192,13 @@ onBeforeUnmount(() => {
 <template>
   <section ref="formElement"
     class="review-form"
-    :class="{ 'review-form--desk': !!$slots.status }"
+    :class="{ 'review-form--desk': !!$slots.status, 'review-form--submitted': submitted }"
     :data-review-locked="locked ? 'true' : 'false'"
     aria-labelledby="review-form-title"
   >
     <header>
       <h2 id="review-form-title" tabindex="-1">
-        评阅意见 <small v-if="anonymousId" class="task-number">任务 {{ anonymousId }}</small>
+        评阅意见 <small v-if="anonymousId" class="task-number">任务 <code>{{ anonymousId }}</code></small>
       </h2>
       <p class="total" data-total-score>
         <template v-if="unscored.length">待评 {{ unscored.length }} 项 · 小计</template>
@@ -243,19 +243,19 @@ onBeforeUnmount(() => {
     </label>
     <label>
       <span>总体评价（必填）</span>
-      <textarea v-model="overallComment" name="overallComment" rows="5" :disabled="locked" />
+      <textarea v-model="overallComment" name="overallComment" rows="5" :disabled="locked" :placeholder="submitted ? '未填写' : undefined" />
     </label>
     <label>
       <span>主要优点（选填）</span>
-      <textarea v-model="strengths" name="strengths" rows="3" :disabled="locked" />
+      <textarea v-model="strengths" name="strengths" rows="3" :disabled="locked" :placeholder="submitted ? '未填写' : undefined" />
     </label>
     <label>
       <span>主要问题（必填）</span>
-      <textarea v-model="issues" name="mainIssues" rows="3" :disabled="locked" />
+      <textarea v-model="issues" name="mainIssues" rows="3" :disabled="locked" :placeholder="submitted ? '未填写' : undefined" />
     </label>
     <label>
       <span>修改建议（必填）</span>
-      <textarea v-model="revisionAdvice" name="revisionAdvice" rows="3" :disabled="locked" />
+      <textarea v-model="revisionAdvice" name="revisionAdvice" rows="3" :disabled="locked" :placeholder="submitted ? '未填写' : undefined" />
     </label>
 
     <ReviewCheckPanel v-if="checkTarget && !locked" ref="checks" :target="checkTarget" :payload="scoredInput" :dimensions="dimensions"
@@ -291,145 +291,116 @@ onBeforeUnmount(() => {
 <style scoped>
 .review-form {
   display: grid;
-  gap: 0.85rem;
+  gap: 1rem;
   padding: 1rem;
   grid-template-columns: minmax(0, 1fr);
-  border: 1px solid #d7dfe6;
-  background: white;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-bg);
+  color: var(--color-text-body);
+  font-size: .875rem;
 }
-
 .review-form header {
   display: flex;
   align-items: center;
   justify-content: space-between;
   flex-wrap: wrap;
-  gap: .25rem;
-  padding-bottom: .65rem;
-  border-bottom: 1px solid #e1e6ea;
+  gap: .125rem .75rem;
+  padding-bottom: .625rem;
+  border-bottom: 1px solid var(--color-border);
 }
+.review-form h2 {
+  margin: 0;
+  color: var(--color-text-strong);
+  font-size: 1rem;
+  font-weight: 600;
+  line-height: 1.5;
+}
+.task-number { margin-left: .375rem; color: var(--color-text-secondary); font-size: .75rem; font-weight: 400; white-space: nowrap; }
+.task-number code { font-family: var(--font-data); }
+.total { margin: 0; color: var(--color-text-secondary); font-size: .8125rem; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.total strong { margin-left: .375rem; color: var(--color-primary); font-size: 1.125rem; font-weight: 600; }
 
+/* 评阅桌：标题与操作吸附在评分栏两端 */
 .review-form--desk header, .review-form--desk .actions {
   position: sticky;
   z-index: 1;
-  background: white;
-  padding: .75rem 1rem;
   margin: 0 -1rem;
+  padding: .625rem 1rem;
+  background: var(--color-bg);
 }
-.review-form--desk header { top: 0; margin-top: -1rem; }
-.review-form--desk .actions { bottom: 0; margin-bottom: -1rem; border-top: 1px solid var(--color-border); font-size: .8125rem; }
+.review-form--desk header { top: 0; margin-top: -1rem; padding-bottom: .375rem; border-radius: var(--radius-md) var(--radius-md) 0 0; }
+.review-form--desk .actions { bottom: 0; margin-bottom: -1rem; border-top: 1px solid var(--color-border); border-radius: 0 0 var(--radius-md) var(--radius-md); }
 .review-form--desk :is(input, textarea, select, button) { scroll-margin-block: 6rem; }
-.task-number {
-  color: var(--color-text-secondary);
-  font-family: var(--font-data);
-  font-size: .75rem;
-  font-weight: 500;
-  white-space: nowrap;
-}
 
-.review-form h2 {
-  margin: 0.12rem 0 0;
-  font-family: var(--font-display);
-  font-size: 1rem;
-}
+.score-sheet { display: grid; min-width: 0; margin-block: -.75rem; }
+.score-sheet > * + * { border-top: 1px solid var(--color-border-subtle); }
 
-.review-form label,
-.review-form label span {
-  display: grid;
-  gap: 0.35rem;
-}
-
-.review-form label span {
-  color: #4b5965;
-  font-size: 0.72rem;
-  font-weight: 650;
-}
-
-.review-form select,
-.review-form textarea {
+.review-form > label { display: grid; gap: .375rem; }
+.review-form > label > span { color: var(--color-text-primary); font-weight: 550; }
+.review-form > label > :is(select, textarea) {
   width: 100%;
-  padding: 0.65rem;
-  border: 1px solid #cbd4dc;
-  border-radius: 0.3rem;
-  background: #fbfcfe;
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--color-paper);
+  color: var(--color-text-primary);
+  font-size: .875rem;
+  transition: border-color var(--duration-fast);
 }
+.review-form > label > select { height: 2.5rem; padding: 0 .625rem; background: var(--color-bg); }
+.review-form > label > textarea { padding: .625rem .75rem; line-height: 1.7; resize: vertical; }
+.review-form > label > :is(select, textarea):enabled:hover { border-color: var(--color-border-hover); }
+.review-form > label > :is(select, textarea):enabled:focus-visible { border-color: var(--color-focus); outline-offset: 0; }
+.review-form > label > :is(select, textarea):disabled { border-color: var(--color-border); background: var(--color-fill); opacity: 1; }
+.review-form textarea::placeholder { color: var(--color-text-secondary); opacity: 1; }
 
-.review-form textarea {
-  resize: vertical;
-  line-height: 1.7;
-}
-
-.locked-note {
+.locked-note, .completeness {
   margin: 0;
-  padding: 0.65rem;
-  background: #edf7ee;
-  color: #27652c;
-  font-size: 0.7rem;
-}
-
-.completeness {
-  margin: 0;
-  padding: 0.65rem 0.75rem;
-  background: #fdf3e7;
-  color: #8a5410;
-  font-size: 0.7rem;
+  padding: .625rem .75rem;
+  border-radius: var(--radius-sm);
+  background: var(--color-fill);
+  color: var(--color-text-body);
+  font-size: .8125rem;
   line-height: 1.6;
 }
+.locked-note { background: var(--color-status-success-bg); color: var(--color-status-success-fg); }
 
-.score-sheet {
-  display: grid;
-  gap: 0.6rem;
-  min-width: 0;
+.actions { display: flex; flex-wrap: wrap; gap: .5rem; justify-content: flex-end; }
+.actions button {
+  min-height: var(--control-height);
+  padding: 0 .875rem;
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--color-bg);
+  color: var(--color-text-body);
+  font-size: .875rem;
+  font-weight: 550;
+  cursor: pointer;
+  transition: border-color var(--duration-fast), background-color var(--duration-fast);
 }
-
-.total {
-  display: flex;
-  justify-content: space-between;
-  margin: 0;
-  color: #53636f;
-  font-size: 0.72rem;
-}
-
-.total strong {
-  color: #1b4f8a;
-  margin-left: .5rem;
-  font-family: var(--font-data);
-  font-size: 0.9rem;
-}
-
-.actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.5rem;
-  justify-content: flex-end;
-}
-
-.review-form button {
-  min-height: 2.4rem;
-  padding: 0.4rem 0.7rem;
-  border-radius: 0.3rem;
-  font-weight: 650;
-}
-
-.review-form .next-step {
-  padding-inline: 0;
+.actions .quiet:enabled:hover { border-color: var(--color-border-hover); }
+.actions .primary { border-color: var(--color-primary); background: var(--color-primary); color: var(--color-text-inverse); }
+.actions .primary:enabled:hover { border-color: var(--color-primary-hover); background: var(--color-primary-hover); }
+.actions button:disabled { border-color: var(--color-border); background: var(--color-fill); color: var(--color-text-disabled); cursor: not-allowed; }
+.actions .next-step {
   margin-right: auto;
-  border: 0;
-  background: transparent;
-  color: var(--color-primary, #1b4f8a);
+  padding-inline: 0;
+  border-color: transparent;
+  color: var(--color-primary);
   text-decoration: underline;
-  text-underline-offset: .2rem;
+  text-underline-offset: .25em;
 }
+.actions .next-step:hover { color: var(--color-primary-active); }
 
-.quiet {
-  border: 1px solid #b8c4ce;
-  background: white;
-  color: #40515e;
-}
-
-.primary {
-  border: 1px solid #1b4f8a;
-  background: #1b4f8a;
-  color: white;
+/* 已提交：长评语完整展开，宽屏分两栏以控制行长 */
+.review-form.review-form--submitted :deep(textarea) { field-sizing: content; resize: none; }
+.review-form--submitted > label { align-content: start; }
+@media (min-width: 900px) {
+  .review-form--submitted.review-form { grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 2rem; }
+  .review-form--submitted > :is(header, .locked-note, .score-sheet, .actions) { grid-column: 1 / -1; }
+  .review-form--submitted .score-sheet { grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 2rem; }
+  .review-form--submitted .score-sheet > :nth-child(2) { border-top: 0; }
+  .review-form--submitted > label:has(select) { grid-column: 1 / -1; }
 }
 
 /* 单栏读稿时让操作留在表尾，跳到评分或开始填写后再吸底。 */
@@ -439,15 +410,22 @@ onBeforeUnmount(() => {
 @media (max-width: 999.98px) and (max-height: 480px) {
   .review-form--desk .actions { position: static; }
 }
-@media (max-width: 520px) {
-  .review-form--desk .actions {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:.35rem;padding:.5rem}
-  .review-form--desk .actions button {padding-inline:.25rem}
-  .review-form--desk .actions .next-step {grid-column:1/-1;min-height:1.75rem}
-  .review-form--desk :is(input,textarea,select) {scroll-margin-bottom:8rem}
+@media (max-width: 640px) {
+  .review-form > label > :is(select, textarea) { font-size: 1rem; }
+  .review-form > label > select { height: var(--control-height-touch); }
+  .actions button { min-height: var(--control-height-touch); }
 }
-
-.review-form button:disabled {
-  opacity: 0.6;
-  cursor: not-allowed;
+@media (max-width: 520px) {
+  .review-form { padding-inline: .75rem; }
+  /* 编号、待评数与小计留在同一行，减少吸顶高度 */
+  .review-form--desk header { column-gap: .25rem; }
+  .review-form--desk .task-number { margin-left: .125rem; }
+  .review-form--desk .total { font-size: .75rem; }
+  .review-form--desk .total strong { margin-left: .25rem; font-size: 1rem; }
+  .review-form--desk header { margin-inline: -.75rem; padding-inline: .75rem; }
+  .review-form--desk .actions { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .375rem; margin-inline: -.75rem; padding: .5rem .75rem; }
+  .review-form--desk .actions button { padding-inline: .25rem; }
+  .review-form--desk .actions .next-step { grid-column: 1 / -1; justify-self: start; min-height: 2.5rem; margin-block: -.375rem; padding-inline: 0; }
+  .review-form--desk :is(input, textarea, select) { scroll-margin-bottom: 8rem; }
 }
 </style>
