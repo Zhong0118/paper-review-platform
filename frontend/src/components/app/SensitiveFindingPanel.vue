@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, ref, watch } from 'vue'
+import { computed, h, nextTick, ref, watch } from 'vue'
 import type { ThesisDetail } from '@/api/theses'
 import type { SensitiveFinding } from '@/api/sensitiveChecks'
 import ManuscriptControls from './ManuscriptControls.vue'
@@ -64,6 +64,12 @@ function excerpt(finding: SensitiveFinding) {
   const start = Math.max(0,at-16), end = at+finding.matched_text.length+22
   return (start ? '…' : '') + raw.slice(start,end) + (end<raw.length ? '…' : '')
 }
+// 摘录里标出命中词，文字内容不变。
+function Marked({ text, term }: { text: string; term: string }) {
+  const at = term ? text.indexOf(term) : -1
+  return at < 0 ? text : [text.slice(0,at), h('mark',term), text.slice(at+term.length)]
+}
+Marked.props = ['text','term']
 const hits = computed(() => groups.value.filter(g => g.page !== null).flatMap(g => g.findings.map(row => row.finding)))
 const active = ref(-1)
 const previewKind = ref<'anonymous' | 'original'>()
@@ -103,7 +109,7 @@ function jump(target: number, hitIndex = -1) {
   }
   openPdf('anonymous', target, hitIndex)
 }
-function openPdf(kind: 'anonymous' | 'original', target = 1, hitIndex = -1) {
+function openPdf(kind: 'anonymous' | 'original', target = previewKind.value ? page.value : 1, hitIndex = -1) {
   const origin = document.activeElement
   const fromReport = !panel.value?.contains(origin)
   if (fromReport && origin instanceof HTMLElement) returnTo = origin
@@ -136,20 +142,20 @@ function openPdf(kind: 'anonymous' | 'original', target = 1, hitIndex = -1) {
   </nav>
   <div class="review-layout" :class="{split:preview}"><div>
   <Transition name="report" mode="out-in">
-    <p v-if="externalReader && stale && detail.stage!=='PREPARING'" key="past">当前材料暂无有效检测依据</p>
-    <p v-else-if="stale" key="stale" role="status">{{report.auto_conclusion ? '检测依据已变化或旧报告缺少来源记录 请重新检测后核验' : '尚无当前材料检测报告 请上传匿名 PDF 后检测'}}</p>
+    <p v-if="externalReader && stale && detail.stage!=='PREPARING'" key="past" class="note">当前材料暂无有效检测依据</p>
+    <p v-else-if="stale" key="stale" role="status" class="note" :class="{ warn:report.auto_conclusion }">{{report.auto_conclusion ? '检测依据已变化或旧报告缺少来源记录 请重新检测后核验' : '尚无当前材料检测报告 请上传匿名 PDF 后检测'}}</p>
     <div v-else key="current">
-      <p><strong>{{externalReader && report.auto_conclusion==='REVIEW_REQUIRED' ? '自动检测需复核' : conclusion}}</strong> · {{format ? '检测规则版本' : '本校词表版本'}} {{source?.terms_version}} · {{source?.page_count}} 页 <span v-if="report.manual_conclusion">· 人工核验 {{report.manual_conclusion === 'PASS' ? '已通过' : '已退回'}}</span></p>
+      <p class="conclusion"><strong>{{externalReader && report.auto_conclusion==='REVIEW_REQUIRED' ? '自动检测需复核' : conclusion}}</strong> · {{format ? '检测规则版本' : '本校词表版本'}} {{source?.terms_version}} · {{source?.page_count}} 页 <span v-if="report.manual_conclusion">· 人工核验 {{report.manual_conclusion === 'PASS' ? '已通过' : '已退回'}}</span></p>
       <div v-if="source?.uncertain">
-        <p role="status">部分内容无法可靠提取，需人工核验</p>
+        <p role="status" class="caution-note">部分内容无法可靠提取，需人工核验</p>
         <div v-if="source.uncertain_pages.length" class="uncertain-pages">
           <button v-for="n in source.uncertain_pages" :key="n" type="button"
             :data-uncertain-page="n" :disabled="busy"
             :aria-label="`查看匿名稿第 ${n} 页`" @click="jump(n)">物理页 {{ n }}</button>
         </div>
       </div>
-      <p v-if="source?.title_status === 'TITLE_NOT_FOUND'" data-title-warning>前两页未找到登记标题的文字，请人工核对题名</p>
-      <p v-else-if="source?.title_status === 'NOT_CHECKED'">未能核对题名，请检查登记标题和前两页文字</p>
+      <p v-if="source?.title_status === 'TITLE_NOT_FOUND'" class="caution-note" data-title-warning>前两页未找到登记标题的文字，请人工核对题名</p>
+      <p v-else-if="source?.title_status === 'NOT_CHECKED'" class="caution-note">未能核对题名，请检查登记标题和前两页文字</p>
       <p v-else-if="source?.title_status === 'FOUND'">前两页已找到登记标题的文字</p>
       <p v-if="!format">本次未检查 PDF 格式</p>
       <section v-else-if="requirements.length" class="format-check" aria-label="PDF 格式检查" data-format-check>
@@ -166,7 +172,7 @@ function openPdf(kind: 'anonymous' | 'original', target = 1, hitIndex = -1) {
           </div>
         </div>
       </section>
-      <p v-if="!groups.length && !externalReader">未发现身份信息或本校词表命中，仍需人工核对材料。</p>
+      <p v-if="!groups.length && !externalReader" class="note">未发现身份信息或本校词表命中，仍需人工核对材料。</p>
       <p v-if="canRedact && file?.requires_reupload_for_transform && hits.length">
         当前匿名版沿用旧稿，请重新上传并检测后再替换。
       </p>
@@ -181,21 +187,21 @@ function openPdf(kind: 'anonymous' | 'original', target = 1, hitIndex = -1) {
       <TransitionGroup name="report" tag="div">
         <section v-for="group in groups" :key="group.label" class="finding-group">
           <h3 v-if="!externalReader || group.page === null">{{group.label}}</h3>
-          <ul><li v-for="{finding,index,hit} in group.findings" :key="index">
+          <ul><li v-for="{finding,index,hit} in group.findings" :key="index" :class="{ block:finding.severity === 'BLOCK' }">
             <label v-if="eligible.has(index)">
               <input v-model="selection" type="checkbox" :value="index" :data-redact-index="index"
                 :aria-label="`替换第 ${group.page} 页的${finding.matched_text}`"
                 :disabled="busy || disabled || (selection.length >= 50 && !selection.includes(index))" />
-              <strong>{{finding.severity === 'BLOCK' ? '阻断' : '待核查'}} · {{finding.matched_text}}</strong>
+              <strong><span class="severity">{{finding.severity === 'BLOCK' ? '阻断' : '待核查'}}</span><span class="dot"> · </span>{{finding.matched_text}}</strong>
             </label>
-            <strong v-else>{{finding.severity === 'BLOCK' ? '阻断' : '待核查'}} · {{finding.matched_text}}</strong>
+            <strong v-else><span class="severity">{{finding.severity === 'BLOCK' ? '阻断' : '待核查'}}</span><span class="dot"> · </span>{{finding.matched_text}}</strong>
             <button v-if="group.page !== null" type="button" :data-open-hit="hit" :aria-current="active === hit || undefined"
               :data-preview-page="!externalReader && index === group.findings[0]?.index ? group.page : undefined"
               @click="openHit(hit)">{{externalReader ? '定位第 '+group.page+' 页' : '定位此处'}}</button>
             <details v-if="externalReader && finding.context && finding.context.length>48" class="excerpt">
-              <summary>{{excerpt(finding)}}<span>展开上下文</span></summary>
-              <p class="context">{{finding.context}}</p>
-            </details><p v-else class="context">{{finding.context}}</p><small v-if="finding.description">{{finding.description}}</small></li></ul>
+              <summary><Marked :text="excerpt(finding)" :term="finding.matched_text" /><span>展开上下文</span></summary>
+              <p class="context"><Marked :text="finding.context ?? ''" :term="finding.matched_text" /></p>
+            </details><p v-else class="context"><Marked :text="finding.context ?? ''" :term="finding.matched_text" /></p><small v-if="finding.description">{{finding.description}}</small></li></ul>
         </section>
       </TransitionGroup>
     </div>
@@ -213,7 +219,8 @@ function openPdf(kind: 'anonymous' | 'original', target = 1, hitIndex = -1) {
     </header>
     <div class="reader-tools" role="group" aria-label="阅读工具">
       <ManuscriptControls ref="controls" :page="page" @update:page="page = $event; active = -1"
-        v-model:zoom="zoom" v-model:fit-width="fitWidth" :count="pages" :scale="zoom || fit" />
+        v-model:zoom="zoom" v-model:fit-width="fitWidth" :count="pages" :scale="zoom || fit"
+        :hit="previewKind === 'anonymous' && active >= 0" @focus-hit="reader?.highlight()" />
     </div>
     <div class="reader-body">
       <ManuscriptPage ref="reader" :key="preview.file_id" :source="preview.file_id" :page="page"
@@ -226,35 +233,77 @@ function openPdf(kind: 'anonymous' | 'original', target = 1, hitIndex = -1) {
 </section>
 </template>
 <style scoped>
-.review-layout,.pdf-preview{min-width:0}.pdf-preview nav{display:flex;align-items:center;justify-content:space-between;gap:.5rem;margin:.5rem 0}.finding-group li button{margin-left:.5rem}
-@media(min-width:850px){.review-layout.split{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,3fr);gap:1rem}.pdf-preview{position:sticky;top:1rem;align-self:start}}
+.sensitive-panel { display:grid; gap:.625rem; padding:1rem; border:1px solid var(--color-border); border-radius:var(--radius-md); background:var(--color-bg); color:var(--color-text-body); animation:appear var(--duration-base) var(--ease-standard); }
+header { display:flex; align-items:center; justify-content:space-between; gap:.75rem 1rem; }
+h2 { margin:0; color:var(--color-text-strong); font-size:1rem; font-weight:600; }
+h3 { margin:0; color:var(--color-text-strong); font-size:.875rem; font-weight:600; font-variant-numeric:tabular-nums; }
+p { margin:.375rem 0; color:var(--color-text-secondary); font-size:.8125rem; line-height:1.65; }
+small { color:var(--color-text-secondary); font-size:.8125rem; line-height:1.5; }
+nav { display:flex; align-items:center; gap:.5rem; }
+nav span { font-size:.8125rem; font-variant-numeric:tabular-nums; }
 
-.sensitive-panel{border:1px solid #d7e1eb;border-radius:.5rem;padding:1rem;background:white;display:grid;gap:.6rem;animation:appear .2s ease}
-header{display:flex;align-items:center;justify-content:space-between;gap:1rem}h2{font-size:1rem;margin:0}h3{font-size:.85rem;margin:.4rem 0}p{font-size:.8rem;line-height:1.7;color:#4b6074;margin:.4rem 0}button{border:1px solid #b8cada;border-radius:.3rem;color:#174a79;background:#f3f7fc;padding:.5rem .7rem;cursor:pointer;transition:transform .15s,background .15s}button:hover:not(:disabled){background:#e5eef9;transform:translateY(-1px)}button:active:not(:disabled){transform:scale(.97)}button:disabled{opacity:.5;cursor:default}.finding-group{border-top:1px solid #e4eaf0;margin-top:.7rem;padding-top:.5rem}ul{padding-left:1.2rem;font-size:.8rem}.context{white-space:pre-wrap;overflow-wrap:anywhere}small{color:#63778b}.report-enter-active,.report-leave-active,.report-move{transition:opacity .18s,transform .18s}.report-enter-from,.report-leave-to{opacity:0;transform:translateY(-4px)}@keyframes appear{from{opacity:0;transform:translateY(4px)}to{opacity:1;transform:none}}@media(max-width:600px){header{align-items:flex-start;flex-wrap:wrap}}@media(prefers-reduced-motion:reduce){*,.report-enter-active,.report-leave-active,.report-move{transition:none;animation:none}}
-.uncertain-pages {display:flex;flex-wrap:wrap;gap:.35rem;max-height:8rem;overflow:auto;padding:.25rem 0}
-.uncertain-pages button {color:var(--color-primary);background:var(--color-fill);padding:.35rem .55rem;border-radius:.3rem}
-.format-check {margin:.55rem 0;padding:.5rem .7rem;background:var(--color-fill);font-size:.82rem;overflow-wrap:anywhere}
-.format-check summary {cursor:pointer;color:#344960;font-weight:600;line-height:1.65}
-.format-check summary span {margin-left:.5rem;color:var(--color-primary);font-weight:400;white-space:nowrap}
-.format-check p {margin:.3rem 0 0}
-.format-check .uncertain,[data-title-warning] {color:#884710}
-.excerpt { margin:.4rem 0; line-height:1.55; }
-.excerpt summary { cursor:pointer; color:#59442d; list-style:none; }
-.excerpt summary span { color:var(--color-primary); margin-left:.5rem; }
+.sensitive-panel button { min-height:2rem; padding:0 .625rem; border:1px solid var(--color-border-strong); border-radius:var(--radius-sm); background:var(--color-bg); color:var(--color-primary); font-size:.8125rem; font-weight:550; cursor:pointer; transition:color var(--duration-fast),background-color var(--duration-fast),border-color var(--duration-fast); }
+.sensitive-panel button:hover:enabled { border-color:var(--color-border-hover); background:var(--color-surface-hover); }
+.sensitive-panel button:active:enabled { background:var(--color-surface-selected); }
+.sensitive-panel button:disabled { color:var(--color-text-disabled); cursor:default; }
+header > button { flex:none; }
+
+/* 结论与提示 */
+.conclusion strong { color:var(--color-text-strong); font-weight:600; }
+.conclusion { font-variant-numeric:tabular-nums; }
+.note { padding:.625rem .75rem; border:1px solid var(--color-border); border-radius:var(--radius-sm); background:var(--color-fill); }
+.note.warn { color:var(--color-status-warning-fg); background:var(--color-status-warning-bg); border-color:var(--color-status-warning-border); }
+.caution-note,.format-check .uncertain { color:var(--color-warning); }
+.uncertain-pages { display:flex; flex-wrap:wrap; gap:.375rem; max-height:8rem; overflow:auto; padding:.25rem 0; font-variant-numeric:tabular-nums; }
+.format-check { margin:.5rem 0; padding:.5rem .75rem; border-radius:var(--radius-sm); background:var(--color-fill); font-size:.8125rem; overflow-wrap:anywhere; }
+.format-check summary { cursor:pointer; color:var(--color-text-body); font-weight:600; line-height:1.65; }
+.format-check summary span { margin-left:.5rem; color:var(--color-primary); font-weight:400; white-space:nowrap; }
+.format-check p { margin:.25rem 0 0; }
+
+/* 逐条命中：级别、原词、定位在首行，摘录在下 */
+.finding-group { margin-top:.75rem; }
+.finding-group h3 { padding-bottom:.5rem; }
+ul { margin:0; padding:0; list-style:none; }
+li { display:flex; flex-wrap:wrap; align-items:center; gap:.375rem .75rem; padding:.75rem 0; border-top:1px solid var(--color-border-subtle); font-size:.8125rem; }
+li:has([aria-current=true]) { background:var(--color-surface-selected); box-shadow:-.5rem 0 var(--color-surface-selected),.5rem 0 var(--color-surface-selected); }
+li > :is(strong,label) { flex:1 1 9rem; min-width:0; }
+li strong { color:var(--color-text-strong); font-size:.875rem; font-weight:600; line-height:1.5; }
+.severity { display:inline-block; margin-right:.5rem; padding:0 .375rem; border:1px solid var(--color-status-warning-border); border-radius:var(--radius-xs); background:var(--color-status-warning-bg); color:var(--color-status-warning-fg); font-size:.75rem; font-weight:550; line-height:1.25rem; }
+.block .severity { color:var(--color-status-danger-fg); background:var(--color-status-danger-bg); border-color:var(--color-status-danger-border); }
+.dot { display:none; }
+li > :is(.context,.excerpt,small) { flex:1 0 100%; min-width:0; margin:0; }
+.context { white-space:pre-wrap; overflow-wrap:anywhere; color:var(--color-text-body); }
+.finding-group :deep(mark) { padding:0 .1em; border-radius:2px; color:inherit; background:var(--color-status-warning-border); }
+.finding-group label { cursor:pointer; }
+.finding-group label input { width:1rem; height:1rem; margin-right:.5rem; accent-color:var(--color-primary); vertical-align:middle; }
+.sensitive-panel [aria-current=true] { border-color:var(--color-primary); }
+.excerpt { line-height:1.55; }
+.excerpt summary { cursor:pointer; color:var(--color-text-body); list-style:none; }
+.excerpt summary > span { margin-left:.5rem; color:var(--color-primary); }
 .excerpt[open] summary { font-size:0; }
-.excerpt[open] summary span { display:none; }
-.excerpt[open] summary::before { content:'收起上下文'; font-size:.8rem; color:var(--color-primary); }
-.review-layout > div { min-width:0; overflow-wrap:anywhere }
-.pdf-preview { font-size:.82rem }
-.pdf-preview header { flex-wrap:wrap; gap:.25rem .5rem }
-.pdf-preview header > button { margin-left:auto }
-.pdf-preview nav button { flex:none }
-.reader-tools, .redact-tools { display:flex; align-items:center; flex-wrap:wrap; justify-content:space-between; gap:.4rem; margin-block:.5rem }
-.reader-body { display:grid; grid-template-rows:auto minmax(0,1fr); height:clamp(18rem,60vh,48rem); background:#e4ebf2 }
-.redact-tools { font-size:.83rem; color:var(--color-blind-rail) }
-.redact-tools button:enabled { background:var(--color-primary); color:white; border-color:var(--color-primary) }
-.finding-group label { cursor:pointer }
-.finding-group label input { margin-right:.5rem; accent-color:var(--color-primary); vertical-align:middle }
-.finding-group ul:has(input) { list-style:none; padding-left:0 }
-.finding-group [aria-current=true] { background:var(--color-primary-50); border-color:var(--color-primary) }
+.excerpt[open] summary > span,.excerpt[open] summary :deep(mark) { display:none; }
+.excerpt[open] summary::before { content:'收起上下文'; font-size:.8125rem; color:var(--color-primary); }
+
+/* 内嵌阅读区 */
+.review-layout,.review-layout > div { min-width:0; overflow-wrap:anywhere; }
+.pdf-preview { font-size:.8125rem; }
+.pdf-preview header { flex-wrap:wrap; gap:.5rem; }
+.pdf-preview header > button { margin-left:auto; }
+.pdf-preview nav button { flex:none; }
+.reader-tools,.redact-tools { display:flex; align-items:center; flex-wrap:wrap; justify-content:space-between; gap:.375rem; margin-block:.5rem; }
+.reader-body { display:grid; grid-template-rows:auto minmax(0,1fr); height:clamp(18rem,60vh,48rem); border:1px solid var(--color-border); border-radius:var(--radius-sm); background:var(--color-page); }
+.redact-tools { color:var(--color-text-secondary); font-size:.8125rem; }
+.redact-tools button:enabled { color:var(--color-text-inverse); background:var(--color-primary); border-color:var(--color-primary); }
+.redact-tools button:hover:enabled { background:var(--color-primary-hover); border-color:var(--color-primary-hover); }
+@media(min-width:850px) {
+  .review-layout.split { display:grid; grid-template-columns:minmax(0,2fr) minmax(0,3fr); gap:1rem; }
+  .pdf-preview { position:sticky; top:1rem; align-self:start; }
+}
+@media(max-width:760px) { .sensitive-panel button { min-height:2.5rem; } }
+@media(max-width:600px) { header { align-items:flex-start; flex-wrap:wrap; } }
+
+.report-enter-active,.report-leave-active,.report-move { transition:opacity var(--duration-fast),transform var(--duration-fast); }
+.report-enter-from,.report-leave-to { opacity:0; transform:translateY(-4px); }
+@keyframes appear { from { opacity:0; transform:translateY(4px); } to { opacity:1; transform:none; } }
+@media(prefers-reduced-motion:reduce) { *,.report-enter-active,.report-leave-active,.report-move { transition:none; animation:none; } }
 </style>

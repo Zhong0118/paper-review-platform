@@ -389,3 +389,27 @@ it('explains the relevant title warning and opens only the chosen paper', async 
   expect(api.getSchoolThesis).toHaveBeenCalledExactlyOnceWith('c')
   expect(w.find('dialog[open]').exists()).toBe(false)
 })
+
+it('distinguishes a failed, conflicting and completed decision without dropping the typed reason on failure', async () => {
+  const pending = { ...row('a','PASS'), allowed_actions:['CONFIRM_ANONYMIZATION','REJECT_ANONYMIZATION'] }
+  api.getSchoolThesis.mockResolvedValue(pending)
+  api.confirmAnonymization.mockRejectedValueOnce(new Error('服务暂时不可用'))
+    .mockRejectedValueOnce({ response:{ status:409 } }).mockResolvedValueOnce({})
+  const w = await page('/school/preparation?thesis=a')
+  const reject = async () => {
+    await w.get('[data-decision="REJECT"]').trigger('click')
+    await w.get('[data-reason]').setValue('请修改校名')
+    await w.get('[data-confirm-decision]').trigger('click')
+    await flushPromises()
+    return w.get('footer [role="status"]')
+  }
+  let notice = await reject()
+  expect(notice.classes()).toContain('danger')
+  expect(notice.text()).toBe('服务暂时不可用')
+  expect(w.get<HTMLTextAreaElement>('[data-reason]').element.value).toBe('请修改校名')
+  notice = await reject()
+  expect(notice.classes()).toContain('warning')
+  notice = await reject()
+  expect(notice.classes()).toContain('success')
+  expect(notice.text()).toContain('已退回')
+})

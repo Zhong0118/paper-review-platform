@@ -1,7 +1,11 @@
 <script setup lang="ts">
-import { ArrowLeft, ArrowRight, Minus, Plus } from '@element-plus/icons-vue'
+import { nextTick } from 'vue'
+import { ArrowLeft, ArrowRight, Minus, Plus, ZoomIn } from '@element-plus/icons-vue'
 
-const props = defineProps<{ count: number; scale: number; offset?: boolean }>()
+// 命中处的核对倍率。整页或适宽显示已更大时不缩小。
+const HIT_ZOOM = 150
+const props = defineProps<{ count: number; scale: number; offset?: boolean; hit?: boolean }>()
+const emit = defineEmits<{ 'focus-hit': [] }>()
 const page = defineModel<number>('page', { required: true })
 const zoom = defineModel<number>('zoom', { required: true })
 const fitWidth = defineModel<boolean>('fitWidth', { required: true })
@@ -26,6 +30,12 @@ function enter(e: Event) {
 function fit(width: boolean) {
   zoom.value = 0
   fitWidth.value = width
+}
+async function magnifyHit() {
+  zoom.value = Math.max(HIT_ZOOM, props.scale)
+  // 等阅读区按新倍率开始重绘，再把视野移回命中处。
+  await nextTick()
+  emit('focus-hit')
 }
 defineExpose({ turnByKey })
 </script>
@@ -77,61 +87,87 @@ defineExpose({ turnByKey })
     </button>
     <button type="button" title="适应栏宽" :aria-pressed="!zoom && fitWidth" @click="fit(true)">适宽</button>
   </div>
+  <button v-if="hit" type="button" class="hit" data-zoom-hit title="放大并移到检测词，点整页或适宽返回总览"
+    @click="magnifyHit">
+    <ZoomIn aria-hidden="true" />放大命中处
+  </button>
 </template>
 <style scoped>
 .paging, .zoom, button {
   display: flex;
   align-items: center;
-  gap: .4rem;
+  gap: .25rem;
   white-space: nowrap;
 }
-svg { width: 1.05rem; height: 1.05rem; }
+.paging { font-variant-numeric: tabular-nums; }
+svg { width: 1rem; height: 1rem; }
 button {
-  padding: 0.35rem 0.5rem;
-  border-radius: 0.3rem;
+  justify-content: center;
+  min-height: 2rem;
+  padding: 0 .5rem;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  color: var(--color-text-body);
   cursor: pointer;
+  transition: color var(--duration-fast), background-color var(--duration-fast), border-color var(--duration-fast);
 }
 button:hover:not(:disabled) {
-  background: #e8f0f9;
+  color: var(--color-primary);
+  background: var(--color-surface-selected);
 }
 button:disabled {
-  opacity: 0.4;
+  color: var(--color-text-disabled);
   cursor: default;
 }
 .zoom span {
-  min-width: 2.3rem;
+  min-width: 2.75rem;
   text-align: center;
   font-variant-numeric: tabular-nums;
 }
 .zoom button[aria-pressed='true'] {
   color: var(--color-primary);
-  background: #edf4fc;
-  font-weight: 600;
+  background: var(--color-surface-selected);
+  font-weight: 550;
+}
+.hit {
+  gap: .35rem;
+  color: var(--color-primary);
+  background: var(--color-bg);
+  border-color: var(--color-primary-border);
+  font-weight: 550;
 }
 .paging input {
   width: 3.2rem;
+  height: 2rem;
   text-align: center;
-  padding: 0.22rem;
+  color: var(--color-text-primary);
+  background: var(--color-bg);
   appearance: textfield;
-  border: 1px solid #cfd9e5;
-  border-radius: 0.25rem;
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-sm);
 }
+.paging input:hover:enabled { border-color: var(--color-border-hover); }
+.paging input:focus-visible { border-color: var(--color-focus); outline-offset: 0; }
 .paging input::-webkit-inner-spin-button {
   appearance: none;
 }
 @media (max-width: 1100px) {
   button { padding-inline: .35rem; }
   .zoom, .paging { gap: .15rem; }
+  .hit svg { display: none; }
 }
 @media (max-width: 760px) {
-  button { padding: .45rem .35rem; }
+  button { min-height: 2.5rem; }
   .paging {
     grid-row: 2;
   }
+  .paging input { height: 2.25rem; }
   .zoom {
     grid-area: 2 / 2 / 3 / 4;
     justify-self: end;
   }
+  .hit { grid-column: 1 / -1; }
+  .hit svg { display: block; }
 }
 @media (max-width: 420px) {
   .paging span { display: none; }

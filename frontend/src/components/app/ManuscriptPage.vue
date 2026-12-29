@@ -142,7 +142,8 @@ function highlight(move = true) {
     const mark = first.getBoundingClientRect(),
       rect = box.getBoundingClientRect()
     box.scrollTop += mark.top - rect.top - rect.height / 3
-    box.scrollLeft += mark.left - rect.left - rect.width / 2
+    // 横向居中整处命中，比栏宽更长时从词首显示。
+    box.scrollLeft += mark.left - rect.left - Math.max(0, (rect.width - mark.width) / 2)
   }
 }
 watch(() => props.term, () => highlight(), { flush: 'post' })
@@ -310,14 +311,16 @@ h3 {
   gap:0 .4rem;
   min-height:2.85rem;
   padding:0 .3rem;
-  color:#2d435e;
-  font-size:.94rem;
+  color:var(--color-text-strong);
+  font-size:.9375rem;
   font-weight:600;
 }
 .name {display:flex;flex:none;align-items:center;gap:.4rem;white-space:nowrap}
-h3 small,.page-info {color:#506278;font-weight:400;font-size:.8rem}
-.page-info {margin-left:auto;white-space:nowrap}
-h3 small[role=status] {flex:1 0 0;min-width:0;color:#814610;font-size:.75rem;text-wrap:balance}
+h3 small,.page-info {color:var(--color-text-secondary);font-weight:400;font-size:.8125rem}
+/* 说明的是稿件给谁看，属于身份隔离边界 */
+h3 small:not([role]):not(:empty) {padding:.05rem .4rem;border-radius:var(--radius-xs);color:var(--color-blind-rail);background:var(--color-blind-rail-soft);font-size:.75rem;line-height:1.25rem}
+.page-info {margin-left:auto;white-space:nowrap;font-variant-numeric:tabular-nums}
+h3 small[role=status] {flex:1 0 0;min-width:0;color:var(--color-warning);font-size:.75rem;text-wrap:balance}
 @container (max-width: 22rem) {
   .name {font-size:.8rem}
   h3 small:not([role]),.name :slotted(svg) {display:none}
@@ -336,16 +339,20 @@ h3 small[role=status] {flex:1 0 0;min-width:0;color:#814610;font-size:.75rem;tex
 .surface [role] {
   padding: 1rem;
   font-size: 0.875rem;
-  color: #445468;
+  color: var(--color-text-secondary);
   text-align: center;
   overflow-wrap: anywhere;
 }
+.surface button:hover { border-color: var(--color-border-hover); }
+.surface [role='alert'] { color: var(--color-danger); }
 .surface button {
   display: block;
   margin: 0.8rem auto;
-  background: white;
-  padding: 0.45rem 0.8rem;
-  border-radius: 0.3rem;
+  min-height: 2.25rem;
+  padding: 0 0.875rem;
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--color-bg);
   color: var(--color-primary);
   cursor: pointer;
 }
@@ -353,10 +360,8 @@ h3 small[role=status] {flex:1 0 0;min-width:0;color:#814610;font-size:.75rem;tex
   position: relative;
   width: max-content;
   margin: auto;
-  background: white;
-  box-shadow:
-    0 1px 4px #17365829,
-    0 0 0 1px #cfd9e4;
+  background: var(--color-bg);
+  box-shadow: 0 0 0 1px var(--color-border-strong);
 }
 .sheet :deep(canvas) {
   display: block;
@@ -369,6 +374,8 @@ h3 small[role=status] {flex:1 0 0;min-width:0;color:#814610;font-size:.75rem;tex
   line-height: 1;
   text-align: initial;
   transform-origin: 0 0;
+  /* 标记叠在正文上，相乘后字迹保持原色 */
+  mix-blend-mode: multiply;
   --min-font-size: 1;
   --text-scale-factor: calc(var(--total-scale-factor) * var(--min-font-size));
 }
@@ -383,9 +390,9 @@ h3 small[role=status] {flex:1 0 0;min-width:0;color:#814610;font-size:.75rem;tex
 }
 .sheet :deep(mark) {
   color: transparent;
-  background: #ffbb3566;
+  background: var(--color-status-warning-border);
 }
 .sheet :deep(.words ::selection) {
-  background: #5292df50;
+  background: var(--color-primary-border);
 }
 </style>

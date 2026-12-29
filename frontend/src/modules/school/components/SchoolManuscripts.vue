@@ -71,8 +71,12 @@ const count = computed(() =>
       : anonymousCount.value,
 )
 watch(offset, () => right.value?.sharePosition(), { flush: 'post' })
+// 原稿没有对应页时会停在边界页。未在原稿翻页就切回，仍回到原先的匿名稿页。
+let held: { anonymous: number; shown: number } | undefined
 watch(count, (pages) => {
-  if (pages && mode.value !== 'both' && page.value > pages) page.value = pages
+  if (!pages || mode.value === 'both' || page.value <= pages) return
+  if (held?.shown === page.value) held.shown = pages
+  page.value = pages
 })
 function align(e: Event) {
   const el = e.target as HTMLInputElement
@@ -85,11 +89,20 @@ function stepOriginal(step: number) {
   offset.value = n - page.value
 }
 function choose(which: Mode) {
-  const target = which === 'original' ? originalPage.value : anonymousPage.value
+  if (which === mode.value) return
+  const from = mode.value === 'original' ? left : right
+  const current = held?.shown === page.value ? held.anonymous : anonymousPage.value
+  const target = which === 'original' ? originalPage.value : current
   if (which !== 'anonymous') showOriginal.value = true
   mode.value = which
   page.value = Math.max(1, count.value ? Math.min(target, count.value) : target)
+  held = which === 'original' ? { anonymous: current, shown: page.value } : undefined
+  // 刚显示的一栏接续放大后的阅读位置，窄屏首次打开原稿也不回到页首。
+  void nextTick(() => linked.value && from.value?.sharePosition())
 }
+const located = computed(
+  () => mode.value !== 'original' && !!term.value && focusPage.value === anonymousPage.value,
+)
 function locate(target: number, text: string) {
   if (mode.value === 'original') choose('anonymous')
   term.value = text
@@ -97,7 +110,7 @@ function locate(target: number, text: string) {
   void nextTick(() => {
     if (typeof matchMedia === 'function' && matchMedia('(max-width:760px)').matches) {
       reader.value?.focus({ preventScroll: true })
-      reader.value?.scrollIntoView({ block: 'start' })
+      reader.value?.scrollIntoView?.({ block: 'start' })
     }
     right.value?.highlight()
   })
@@ -127,6 +140,8 @@ defineExpose({ locate })
         :count="count"
         :scale="scale"
         :offset="mode === 'both' && !!offset"
+        :hit="located"
+        @focus-hit="right?.highlight()"
       />
       <label v-if="mode === 'both'">
         <input type="checkbox" v-model="linked" aria-label="同步滚动" />
@@ -208,12 +223,13 @@ defineExpose({ locate })
 .empty {
   min-width: 0;
   min-height: 0;
-  background: #e4ebf2;
+  background: var(--color-page);
 }
 .empty {
-  padding: 3rem;
+  padding: 3rem 1rem;
   text-align: center;
-  color: #506278;
+  font-size: 0.875rem;
+  color: var(--color-text-secondary);
 }
 .reader {
   display: grid;
@@ -229,49 +245,59 @@ label {
   gap: 0.4rem;
 }
 .tools {
-  padding: 0.65rem 1.15rem;
-  background: white;
+  gap: 0.5rem 0.75rem;
+  padding: 0.5rem 1.25rem;
+  background: var(--color-bg);
   justify-content: space-between;
-  border-bottom: 1px solid #d6dfe9;
-  font-size: 0.82rem;
-  color: #475d76;
+  border-bottom: 1px solid var(--color-border);
+  font-size: 0.8125rem;
+  color: var(--color-text-body);
   flex-wrap: wrap;
 }
 button {
   padding: 0.35rem 0.5rem;
-  border-radius: 0.3rem;
+  border-radius: var(--radius-sm);
   cursor: pointer;
+  transition:
+    color var(--duration-fast),
+    background-color var(--duration-fast);
 }
 button:hover:not(:disabled) {
-  background: #e8f0f9;
+  color: var(--color-primary);
+  background: var(--color-surface-selected);
 }
 button:disabled {
-  opacity: 0.4;
+  color: var(--color-text-disabled);
   cursor: default;
 }
 .mode {
   padding: 3px;
-  background: #edf1f6;
-  border-radius: 0.4rem;
+  background: var(--color-status-neutral-bg);
+  border-radius: var(--radius-sm);
   gap: 0;
 }
+.mode button {
+  min-height: 1.75rem;
+  padding-block: 0;
+  border-radius: var(--radius-xs);
+}
 .mode button[aria-pressed='true'] {
-  background: white;
+  background: var(--color-bg);
   color: var(--color-primary);
-  box-shadow: 0 1px 4px #193e6826;
-  font-weight: 600;
+  box-shadow: 0 0 0 1px var(--color-border-strong);
+  font-weight: 550;
 }
 svg {
-  width: 1.05rem;
-  height: 1.05rem;
+  width: 1rem;
+  height: 1rem;
 }
 .align input {
   width: 3.2rem;
   text-align: center;
   padding: 0.22rem;
   appearance: textfield;
-  border: 1px solid #cfd9e5;
-  border-radius: 0.25rem;
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-sm);
 }
 .align input::-webkit-inner-spin-button {
   appearance: none;
@@ -279,9 +305,10 @@ svg {
 .align {
   gap: 0.25rem;
   margin-left: auto;
-  font-size: 0.8rem;
+  font-size: 0.8125rem;
   font-weight: 400;
-  color: #506278;
+  font-variant-numeric: tabular-nums;
+  color: var(--color-text-secondary);
   white-space: nowrap;
 }
 .align button {
@@ -289,7 +316,8 @@ svg {
 }
 .align input {
   width: 2.75rem;
-  background: white;
+  color: var(--color-text-primary);
+  background: var(--color-bg);
 }
 .align .reset {
   color: var(--color-primary);
@@ -334,7 +362,12 @@ label input {
 }
 @media (max-width: 1100px) {
   .tools {
+    gap: 0.5rem 0.35rem;
     padding: 0.5rem;
+  }
+  /* 命中处控件出现时仍在同一行，不因折行改变整页比例 */
+  .tools label span span {
+    display: none;
   }
   .tools button {
     padding-inline: 0.35rem;
@@ -352,11 +385,12 @@ label input {
     display: flex;
     grid-column: 3;
     color: var(--color-primary);
-    font-weight: 600;
+    min-height: 2.5rem;
+    font-weight: 550;
     margin-left: auto;
   }
   .mode button {
-    font-size: 0.8rem;
+    min-height: 2.5rem;
   }
   .reader {
     height: 72dvh;
@@ -386,11 +420,6 @@ label input {
 @media (max-width: 365px) {
   .tools button {
     padding-inline: 0.25rem;
-  }
-}
-@media (max-width: 340px) {
-  .tools label span span {
-    display: none;
   }
 }
 </style>

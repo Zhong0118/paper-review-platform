@@ -260,3 +260,38 @@ it('lets school read both bound PDFs without findings and keeps report locations
   expect(wrapper.find('[data-preview-original]').exists()).toBe(false)
   expect(wrapper.findComponent(Pane).exists()).toBe(false)
 })
+
+it('magnifies the active hit, keeps that size for the next one and hides the control elsewhere', async () => {
+  const w = mount(Panel,{props:{detail:detail()}})
+  await w.get('[data-open-hit="0"]').trigger('click'); await flushPromises()
+  const pane = () => w.getComponent(Pane)
+  pane().vm.$emit('loaded', 3); pane().vm.$emit('fit', 37); await flushPromises()
+  expect(pane().props()).toMatchObject({page:1,zoom:0,fitWidth:true})
+  await w.get('[data-zoom-hit]').trigger('click')
+  expect(pane().props()).toMatchObject({page:1,zoom:150,term:'甲某'})
+  await w.get('[data-next-hit]').trigger('click')
+  expect(pane().props()).toMatchObject({page:2,zoom:150,term:'乙某'})
+  await w.findAll('button').find(b=>b.text()==='适宽')!.trigger('click')
+  expect(pane().props()).toMatchObject({page:2,zoom:0,fitWidth:true,term:'乙某'})
+  await w.get('[data-uncertain-page="3"]').trigger('click')
+  expect(w.find('[data-zoom-hit]').exists()).toBe(false)
+})
+
+it('keeps the physical page when the open preview switches between the two bound PDFs', async () => {
+  const paper = detail()
+  paper.current_version!.files.push({ file_id: 'original-a', filename: 'source.pdf', purpose: 'original' })
+  const w = mount(Panel, { props: { school: true, detail: paper } })
+  await w.get('[data-open-hit="1"]').trigger('click'); await flushPromises()
+  await w.get('[data-preview-original]').trigger('click'); await flushPromises()
+  expect(w.getComponent(Pane).props()).toMatchObject({ source: 'original-a', page: 2, term: '' })
+  expect(w.find('[data-zoom-hit]').exists()).toBe(false)
+  await w.get('[data-preview-anonymous]').trigger('click'); await flushPromises()
+  expect(w.getComponent(Pane).props()).toMatchObject({ source: 'anonymous-a', page: 2 })
+})
+
+it('marks the matched word inside its excerpt without changing the quoted text', () => {
+  const w = mount(Panel,{props:{detail:detail()}})
+  const context = w.get('.finding-group .context')
+  expect(context.element.textContent).toBe('第一页甲某')
+  expect(context.get('mark').text()).toBe('甲某')
+})

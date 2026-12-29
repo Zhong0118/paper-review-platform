@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
-import { ArrowLeft, ArrowRight, Refresh, View, Lock } from '@element-plus/icons-vue'
+import { ArrowLeft, ArrowRight, CircleCheck, Refresh, View, Lock, WarningFilled } from '@element-plus/icons-vue'
 import { draftFeedback, toSchoolRow } from '@/api/adapters'
 import type { ThesisDetail } from '@/api/theses'
 import { getSchoolThesis } from '@/api/schoolReview'
@@ -22,6 +22,7 @@ const props = defineProps<{
   refreshing: boolean
   error: string
   notice: string
+  noticeTone?: 'success' | 'warning' | 'danger'
 }>()
 const emit = defineEmits<{ back: []; move: [direction: number]; reload: []; command: [action: Command]; unavailable: [] }>()
 const auth = useAuthStore()
@@ -95,6 +96,22 @@ const status = computed(() => {
     )[props.detail?.stage ?? ''] ?? ''
   )
 })
+// 与队列和 StatusTag 同一状态同一语义色。
+const tone = computed(() => {
+  if (props.detail?.dispatch_confirmed) return 'neutral'
+  return (
+    (
+      {
+        PREPARING: 'info',
+        READY_FOR_DISPATCH: 'success',
+        UNDER_REVIEW: 'primary',
+        RESULT_PROCESSING: 'processing',
+        TERMINATED: 'danger',
+        COMPLETED: 'success',
+      } as Record<string, string>
+    )[props.detail?.stage ?? ''] ?? 'neutral'
+  )
+})
 onMounted(() => heading.value?.focus())
 </script>
 <template>
@@ -109,7 +126,7 @@ onMounted(() => heading.value?.focus())
         <template v-else>{{ detail?.current_version?.title || '核对论文' }}</template>
       </h1>
       <span v-if="detail" class="version" :title="detail.id">
-        {{ detail.id.slice(0, 8) }}<template v-if="detail.current_version?.version_no"> · V{{ detail.current_version.version_no }}</template>
+        <code>{{ detail.id.slice(0, 8) }}</code><template v-if="detail.current_version?.version_no"> · V{{ detail.current_version.version_no }}</template>
       </span>
       <div v-if="total > 1" class="moves">
         <span>{{ status }}　{{ position + 1 }} / {{ total }}</span>
@@ -140,12 +157,12 @@ onMounted(() => heading.value?.focus())
       </button>
       <span class="account">{{ auth.user?.displayName }}</span>
     </header>
-    <div v-if="error" ref="errorPanel" tabindex="-1" class="state" role="alert">
+    <div v-if="error" ref="errorPanel" tabindex="-1" class="state failed" role="alert">
       <span>{{ error }}</span>
       <button type="button" @click="$emit('reload')">重新加载</button>
     </div>
     <div v-else-if="!detail || !draft" class="state" role="status">正在加载论文与核验权限…</div>
-    <div v-else-if="paused" class="state" role="alert">
+    <div v-else-if="paused" class="state halted" role="alert">
       暂时无法确认阅读权限，已暂停显示论文
       <button type="button" @click="retry">重新验证</button>
     </div>
@@ -161,7 +178,7 @@ onMounted(() => heading.value?.focus())
       <aside ref="inspector" tabindex="-1" class="review" :aria-label="title" :inert="refreshing">
         <div class="content">
           <h2>
-            {{ title }}<span>{{ status }}</span>
+            {{ title }}<span v-if="status" :data-tone="tone">{{ status }}</span>
           </h2>
           <dl>
             <dt>学生</dt>
@@ -264,18 +281,23 @@ onMounted(() => heading.value?.focus())
           </button>
         </details>
         <footer v-if="notice || saving || approve || reject || dispatch">
-          <p v-if="saving || notice" role="status" class="message">
-            {{ saving ? '正在提交…' : notice }}
+          <p v-if="saving || notice" role="status" class="message" :class="!saving && noticeTone">
+            <template v-if="!saving && noticeTone">
+              <CircleCheck v-if="noticeTone === 'success'" aria-hidden="true" />
+              <WarningFilled v-else aria-hidden="true" />
+            </template>
+            <span>{{ saving ? '正在提交…' : notice }}</span>
           </p>
           <template v-if="dispatch">
             <p>请核对批次和匿名稿，送出后由平台派单</p>
-            <button :disabled="saving" @click="$emit('command', 'dispatch')">确认送出</button>
+            <button class="primary" :disabled="saving" @click="$emit('command', 'dispatch')">确认送出</button>
           </template>
           <template v-else-if="approve || reject">
             <p v-if="draft.decision === 'REJECT'">退回后，学生可以修改并重新提交</p>
             <p v-else-if="!approve">当前不可通过，请核对检测结果和版本</p>
             <p v-else>核验通过后仍需单独确认送出</p>
             <button
+              class="primary"
               data-confirm-decision
               :disabled="saving || !draft.decision || (required && !draft[draft.decision].trim())"
               @click="draft.decision && $emit('command', draft.decision)"
@@ -301,8 +323,8 @@ onMounted(() => heading.value?.focus())
 .desk {
   height: 100dvh;
   display: grid;
-  grid-template: auto minmax(0, 1fr) / minmax(0, 1fr) clamp(20rem, 24vw, 24rem);
-  color: #192d43;
+  grid-template: auto minmax(0, 1fr) / minmax(0, 1fr) clamp(20rem, 26vw, 25rem);
+  color: var(--color-text-body);
   font-size: 0.875rem;
 }
 .bar,
@@ -315,80 +337,106 @@ label span {
   gap: 0.5rem;
   align-items: center;
 }
+button {
+  flex-shrink: 0;
+  justify-content: center;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+  transition:
+    color var(--duration-fast),
+    background-color var(--duration-fast),
+    border-color var(--duration-fast);
+}
+button:disabled {
+  color: var(--color-text-disabled);
+  cursor: default;
+}
+svg {
+  flex-shrink: 0;
+  width: 1rem;
+  height: 1rem;
+}
+code {
+  font-family: var(--font-data);
+}
+
+/* 顶栏：返回、题名、版本、同组切换 */
 .bar {
   grid-column: 1/-1;
-  background: #153b65;
-  color: white;
-  min-height: 3.875rem;
-  gap: 1.15rem;
-  padding: 0.65rem 1.4rem;
+  gap: 0.75rem;
+  min-height: 3.5rem;
+  padding: 0.5rem 1.25rem;
+  border-bottom: 1px solid var(--color-border);
+  background: var(--color-bg);
 }
 .bar :deep(.brand__copy) {
   display: none;
 }
-.bar :deep(.brand__seal) {
-  color: var(--color-primary-active);
-  background: white;
+.bar button {
+  min-height: 2rem;
+  padding: 0 0.5rem;
+  color: var(--color-primary);
+}
+.bar button:hover:enabled {
+  background: var(--color-surface-selected);
+}
+.bar button:disabled {
+  color: var(--color-text-disabled);
 }
 h1 {
-  padding-left: 1.2rem;
-  border-left: 1px solid #ffffff40;
-  font-size: 1.08rem;
-  font-weight: 550;
   min-width: 0;
+  padding-left: 1rem;
+  border-left: 1px solid var(--color-border);
   overflow: hidden;
+  color: var(--color-text-strong);
+  font-family: var(--font-display);
+  font-size: 1.125rem;
+  font-weight: 600;
+  line-height: 1.5;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+h1:focus-visible {
+  outline-offset: -2px;
+}
 .version {
-  background: #ffffff20;
-  padding: 0.15rem 0.5rem;
-  border-radius: 0.25rem;
+  flex-shrink: 0;
+  color: var(--color-text-secondary);
+  font-size: 0.8125rem;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
 .moves {
   margin-left: auto;
-  gap: 0.7rem;
   white-space: nowrap;
 }
 .moves span {
-  color: #d2e1f3;
+  margin-right: 0.25rem;
+  color: var(--color-text-secondary);
+  font-size: 0.8125rem;
+  font-variant-numeric: tabular-nums;
 }
-.moves button {
-  border: 1px solid #ffffff52;
-  padding: 0.35rem 0.5rem;
+/* 单篇打开时没有切换组，刷新与账号仍靠右 */
+:is(h1, .version) + :is([aria-label='刷新详情'], .account) {
+  margin-left: auto;
 }
-button {
-  flex-shrink: 0;
-  cursor: pointer;
-  justify-content: center;
-  border-radius: 0.35rem;
+.bar .moves button {
+  border-color: var(--color-border-strong);
 }
-.bar button {
-  min-height: 2rem;
-}
-.bar button:focus-visible {
-  outline: 2px solid white;
-  outline-offset: 2px;
-}
-.bar button:hover:enabled {
-  background: #ffffff18;
+.bar .moves button:hover:enabled {
+  border-color: var(--color-border-hover);
 }
 .bar .account {
-  border-left: 1px solid #ffffff40;
-  padding-left: 1rem;
   max-width: 8rem;
-  white-space: nowrap;
-  text-overflow: ellipsis;
+  padding-left: 0.75rem;
+  border-left: 1px solid var(--color-border);
   overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
-button:disabled {
-  opacity: 0.5;
-  cursor: default;
-}
-svg {
-  width: 1.05rem;
-  height: 1.05rem;
-}
+
+/* 整页状态 */
 .state {
   grid-column: 1/-1;
   align-self: start;
@@ -396,30 +444,48 @@ svg {
   flex-wrap: wrap;
   align-items: center;
   gap: 0.5rem 1rem;
-  margin: 1rem;
-  padding: 0.6rem 0.8rem;
-  background: var(--color-page);
+  margin: 1rem 1.25rem;
+  padding: 0.75rem 1rem;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-bg);
+}
+.state.failed {
+  color: var(--color-status-danger-fg);
+  background: var(--color-status-danger-bg);
+  border-color: var(--color-status-danger-border);
+}
+.state.halted {
+  color: var(--color-status-warning-fg);
+  background: var(--color-status-warning-bg);
+  border-color: var(--color-status-warning-border);
 }
 .state button {
   min-height: 2.25rem;
-  padding: 0.25rem 0.75rem;
-  border: 1px solid currentColor;
+  padding: 0 0.875rem;
+  border-color: var(--color-border-strong);
+  background: var(--color-bg);
 }
 .state button,
 a {
   color: var(--color-primary);
-  font-weight: 600;
+  font-weight: 550;
 }
+
+/* 核验区 */
 .review {
   display: flex;
   min-height: 0;
   flex-direction: column;
-  border-left: 1px solid #cfd9e6;
-  background: white;
+  border-left: 1px solid var(--color-border-strong);
+  background: var(--color-bg);
   overflow-wrap: anywhere;
 }
+.review:focus-visible {
+  outline-offset: -2px;
+}
 .content {
-  padding: 0.95rem 1.2rem 0.15rem;
+  padding: 1rem 1.25rem 0.25rem;
   scroll-padding-block: 0.75rem;
   flex: 1;
   overflow: auto;
@@ -427,203 +493,287 @@ a {
 }
 h2 {
   justify-content: space-between;
-  font-size: 1.12rem;
+  color: var(--color-text-strong);
+  font-size: 1.125rem;
   font-weight: 600;
 }
 h2 span {
-  font-size: 0.8125rem;
-  font-weight: 500;
-  color: var(--color-primary);
-  background: var(--color-primary-soft);
-  padding: 0.2rem 0.5rem;
-  border-radius: 0.25rem;
+  padding: 0.0625rem 0.5rem;
+  border: 1px solid var(--color-status-neutral-border);
+  border-radius: var(--radius-xs);
+  background: var(--color-status-neutral-bg);
+  color: var(--color-status-neutral-fg);
+  font-size: 0.75rem;
+  font-weight: 550;
+  line-height: 1.25rem;
+}
+h2 [data-tone='info'] {
+  color: var(--color-status-info-fg);
+  background: var(--color-status-info-bg);
+  border-color: var(--color-status-info-border);
+}
+h2 [data-tone='success'] {
+  color: var(--color-status-success-fg);
+  background: var(--color-status-success-bg);
+  border-color: var(--color-status-success-border);
+}
+h2 [data-tone='primary'] {
+  color: var(--color-status-primary-fg);
+  background: var(--color-status-primary-bg);
+  border-color: var(--color-status-primary-border);
+}
+h2 [data-tone='processing'] {
+  color: var(--color-status-processing-fg);
+  background: var(--color-status-processing-bg);
+  border-color: var(--color-status-processing-border);
+}
+h2 [data-tone='danger'] {
+  color: var(--color-status-danger-fg);
+  background: var(--color-status-danger-bg);
+  border-color: var(--color-status-danger-border);
 }
 dl {
   display: grid;
-  grid-template-columns: 4.6rem 1fr;
-  gap: 0.35rem 0;
+  grid-template-columns: 4.5rem 1fr;
+  gap: 0.25rem 0;
   margin: 0.75rem 0;
+  line-height: 1.5;
 }
 dt {
-  color: #607287;
+  color: var(--color-text-secondary);
 }
-code {
-  font-size: 0.8rem;
-  color: #506278;
-  margin-left: 0.3rem;
+dd code {
+  margin-left: 0.25rem;
+  color: var(--color-text-secondary);
+  font-family: inherit;
+  font-size: 0.8125rem;
+  font-variant-numeric: tabular-nums;
 }
 h3 {
+  color: var(--color-text-strong);
   font-size: 1rem;
   font-weight: 600;
 }
 .review :deep(.sensitive-panel) {
-  border: 0;
-  border-top: 1px solid #dce4ee;
-  border-radius: 0;
-  background: none;
-  padding: 0.8rem 0;
-  margin: 0;
   gap: 0.25rem;
-}
-.review :deep(.sensitive-panel h2) {
-  font-weight: 600;
-}
-.review :deep(.sensitive-panel button) {
-  font-size: 0.78rem;
-  padding: 0.28rem 0.42rem;
-}
-.review :deep(.finding-group) {
-  background: #fff8eb;
-  padding: 0.65rem 0.85rem;
-  border-radius: 0.4rem;
-  border: none;
-  color: #81440d;
-}
-.review :deep(.finding-group h3) {
   margin: 0;
-  font-weight: 600;
+  padding: 0.875rem 0;
+  border: 0;
+  border-top: 1px solid var(--color-border);
+  border-radius: 0;
 }
-.review :deep(.finding-group ul) {
-  padding: 0;
+.review :deep(.finding-group + .finding-group) {
+  margin-top: 0;
 }
-.review :deep(.finding-group li) {
-  margin-top: 0.45rem;
-}
-.review :deep(.finding-group button) {
-  display: inline;
-  margin-left: 0.4rem;
-}
-.review :deep(.finding-group p) {
-  color: #59442d;
-}
-.review :deep(.finding-group small) {
-  font-size: 0.75rem;
-}
-.decision,
-.stop {
-  padding: 0.75rem 0;
-  border-top: 1px solid #dce4ee;
+
+/* 结论与理由 */
+.decision {
+  padding: 0.875rem 0;
+  border-top: 1px solid var(--color-border);
 }
 .choice {
   display: flex;
-  gap: 0.6rem;
-  margin: 0.6rem 0;
+  gap: 0.5rem;
+  margin: 0.625rem 0;
 }
 .choice:empty {
   display: none;
 }
 .choice button {
   flex: 1;
-  border: 1px solid #cfdae6;
   height: 2.5rem;
+  border-color: var(--color-border-strong);
+}
+.choice button:hover:enabled {
+  border-color: var(--color-border-hover);
 }
 .choice button::before {
   content: '';
-  width: 0.85rem;
-  height: 0.85rem;
-  border: 1px solid #a3b2c4;
+  width: 0.875rem;
+  height: 0.875rem;
+  border: 1px solid var(--color-border-hover);
   border-radius: 50%;
 }
 .choice button[aria-pressed='true'] {
   border-color: var(--color-primary);
   color: var(--color-primary);
-  background: #f0f6fd;
+  background: var(--color-surface-selected);
+  font-weight: 550;
 }
 .choice button[aria-pressed='true']::before {
   border-color: var(--color-primary);
   background: var(--color-primary);
-  box-shadow: inset 0 0 0 3px white;
+  box-shadow: inset 0 0 0 3px var(--color-bg);
 }
 label {
+  margin: 0.875rem 0 0.375rem;
+  color: var(--color-text-strong);
   font-weight: 600;
-  margin: 0.9rem 0 0.5rem;
 }
 em {
-  color: #9b5008;
+  color: var(--color-warning);
+  font-size: 0.75rem;
   font-style: normal;
   font-weight: 400;
-  font-size: 0.78rem;
 }
 label span {
+  gap: 0.25rem;
   margin-left: auto;
-  font-weight: 400;
+  color: var(--color-text-secondary);
   font-size: 0.8125rem;
-  color: #506278;
+  font-weight: 400;
 }
 textarea {
   display: block;
-  border: 1px solid #c8d5e3;
-  border-radius: 0.4rem;
   width: 100%;
-  resize: vertical;
-  padding: 0.65rem 0.8rem;
+  padding: 0.5rem 0.75rem;
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--color-bg);
+  color: var(--color-text-primary);
   line-height: 1.65;
+  resize: vertical;
+  transition: border-color var(--duration-fast);
 }
-textarea + small {
-  display: block;
-  margin-top: 0.35rem;
+textarea:hover:enabled {
+  border-color: var(--color-border-hover);
+}
+textarea:focus-visible {
+  border-color: var(--color-focus);
+  outline-offset: 0;
+}
+textarea::placeholder {
+  color: var(--color-text-tertiary);
+  opacity: 1;
+}
+[data-include-pages] {
+  min-height: 2rem;
+  margin-top: 0.5rem;
+  padding: 0 0.625rem;
+  border-color: var(--color-border-strong);
+  color: var(--color-primary);
   font-size: 0.8125rem;
-  color: #506278;
+  font-weight: 550;
+}
+[data-include-pages]:hover:enabled {
+  border-color: var(--color-border-hover);
+  background: var(--color-surface-hover);
+}
+:is(.decision, .stop) > small {
+  display: block;
+  margin-top: 0.375rem;
+  color: var(--color-text-secondary);
+  font-size: 0.8125rem;
+  line-height: 1.5;
   text-wrap: balance;
 }
+
+/* 终止送审：默认收起，展开后才出现危险按钮 */
 .stop {
-  color: #5b6e83;
-  font-size: 0.82rem;
-  padding: 0.5rem 1.2rem;
-  overflow: auto;
   flex-shrink: 0;
   max-height: 45%;
+  padding: 0.5rem 1.25rem;
+  border-top: 1px solid var(--color-border);
+  overflow: auto;
+  font-size: 0.8125rem;
 }
 .stop summary {
+  width: fit-content;
+  color: var(--color-text-secondary);
+  line-height: 1.5rem;
   cursor: pointer;
 }
+.stop summary:hover,
+.stop[open] summary {
+  color: var(--color-danger);
+}
 .stop button {
-  border: 1px solid #edc4bb;
-  color: #a23222;
-  margin-top: 0.6rem;
   width: 100%;
-  height: 2.25rem;
+  height: 2.5rem;
+  margin: 0.625rem 0 0.25rem;
+  background: var(--color-danger);
+  color: var(--color-text-inverse);
+  font-weight: 550;
+}
+.stop button:hover:enabled {
+  background: var(--color-danger-hover);
 }
 footer {
-  padding: 0.8rem 1.2rem;
-  border-top: 1px solid #dce4ee;
-  font-size: 0.8rem;
-  color: #506278;
   max-height: 45%;
+  padding: 0.75rem 1.25rem 1rem;
+  border-top: 1px solid var(--color-border);
   overflow: auto;
+  color: var(--color-text-secondary);
+  font-size: 0.8125rem;
+  line-height: 1.5;
 }
-footer button {
-  margin-top: 0.7rem;
-  font-size: 0.94rem;
-  font-weight: 550;
-  color: white;
-  background: var(--color-primary);
+.primary {
   width: 100%;
-  height: 2.6rem;
+  height: 2.5rem;
+  margin-top: 0.5rem;
+  background: var(--color-primary);
+  color: var(--color-text-inverse);
+  font-size: 0.875rem;
+  font-weight: 550;
+}
+.primary:hover:enabled {
+  background: var(--color-primary-hover);
+}
+.primary:active:enabled {
+  background: var(--color-primary-active);
+}
+:is(.stop button, .primary):disabled {
+  border-color: var(--color-border);
+  background: var(--color-status-neutral-bg);
+  color: var(--color-text-disabled);
 }
 .stop[open] + footer:not(:has([role='status'])),
 .stop[open] + footer > :not([role='status']) {
   display: none;
 }
-footer button:hover:enabled {
-  background: var(--color-primary-hover);
-}
 .message {
-  background: #edf4fb;
-  padding: 0.6rem;
+  display: flex;
+  gap: 0.5rem;
   margin: 0.5rem 0;
+  padding: 0.5rem 0.75rem;
+  border: 1px solid var(--color-status-info-border);
+  border-radius: var(--radius-sm);
+  background: var(--color-status-info-bg);
+  color: var(--color-status-info-fg);
+  line-height: 1.5;
+}
+.message svg {
+  margin-top: 0.125rem;
+}
+.message.success {
+  color: var(--color-status-success-fg);
+  background: var(--color-status-success-bg);
+  border-color: var(--color-status-success-border);
+}
+.message.warning {
+  color: var(--color-status-warning-fg);
+  background: var(--color-status-warning-bg);
+  border-color: var(--color-status-warning-border);
+}
+.message.danger {
+  color: var(--color-status-danger-fg);
+  background: var(--color-status-danger-bg);
+  border-color: var(--color-status-danger-border);
+}
+footer .message {
+  margin: 0 0 0.5rem;
 }
 @media (max-width: 1050px) {
   .bar {
-    gap: 0.6rem;
-    padding: 0.55rem 0.875rem;
+    gap: 0.5rem;
+    padding-inline: 0.875rem;
   }
   .bar .account {
     display: none;
   }
   h1 {
-    font-size: 0.92rem;
-    padding-left: 0.6rem;
+    font-size: 1rem;
+    padding-left: 0.75rem;
   }
 }
 @media (max-width: 760px) {
@@ -634,39 +784,52 @@ footer button:hover:enabled {
   }
   .bar {
     flex-wrap: wrap;
-    gap: 0.45rem;
+    gap: 0.25rem 0.5rem;
+    padding-block: 0.375rem 0.625rem;
+  }
+  .bar button {
+    min-width: 2.5rem;
+    min-height: 2.5rem;
+  }
+  .bar [data-back-to-list] {
+    margin-left: -0.5rem;
   }
   .bar :deep(.brand) {
     display: none;
-  }
-  .moves {
-    gap: 0.35rem;
-    font-size: 0.8rem;
-  }
-  .moves button {
-    padding: 0.3rem;
   }
   h1 {
     order: 2;
     flex-basis: 100%;
     border: none;
     padding: 0;
+    white-space: normal;
   }
   .version {
-    order: 1;
+    order: 3;
+    flex: 1;
   }
   .review {
     border: none;
+    border-top: 1px solid var(--color-border-strong);
   }
   .bar [aria-label='刷新详情'] {
-    margin-left: auto;
+    order: 3;
   }
   .content {
     padding: 1rem 1rem 0;
   }
+  [data-include-pages] {
+    min-height: 2.5rem;
+  }
   .stop {
-    padding: 0.7rem 1rem;
+    padding: 0.5rem 1rem;
     max-height: none;
+  }
+  .stop summary {
+    line-height: 2.5rem;
+  }
+  footer {
+    padding-inline: 1rem;
   }
 }
 @media (max-width: 374px) {
