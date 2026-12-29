@@ -49,6 +49,9 @@ const search = defineModel<string>({ required: true })
 </template>
 
 <style scoped>
+/* 时间说明换行时，标题、筛选与右侧按钮仍共用第一行 */
+.queue-tools { align-items:flex-start; }
+.queue-tools h1 { line-height:var(--control-height); }
 .filters { display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:start; min-width:0; gap:.25rem .6rem; }
 .secondary { display:contents; }
 .foldable { grid-template-columns:minmax(0,1fr) auto auto; }
@@ -56,9 +59,9 @@ const search = defineModel<string>({ required: true })
 .filters :deep(.compact p) { order:1; grid-column:1/-1; margin:0; max-width:none; }
 label { position:relative; min-width:0; }
 svg { width:1rem; height:1rem; flex:none; }
-label svg { position:absolute; left:.75rem; top:.675rem; pointer-events:none; color:var(--color-blind-rail); }
+label svg { position:absolute; left:.75rem; top:calc((var(--control-height) - 1rem) / 2); pointer-events:none; color:var(--color-text-tertiary); }
 .queue-tools input[type=search] { width:100%; padding-left:2.2rem; }
-.queue-tools .refresh { display:grid; place-items:center; width:2.35rem; padding:0; }
+.queue-tools .refresh { display:grid; place-items:center; width:var(--control-height); padding:0; }
 .refresh:enabled:hover { color:var(--color-primary); background:var(--color-primary-50); }
 @media(min-width:821px) {
   label { width:clamp(14rem,23vw,20rem); }

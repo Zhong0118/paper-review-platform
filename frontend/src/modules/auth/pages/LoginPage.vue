@@ -62,8 +62,7 @@ async function submitFormalLogin() {
 
 <template>
   <AuthLayout>
-    <section class="login-card" aria-labelledby="login-title">
-      <p class="login-card__eyebrow">ACCOUNT ACCESS</p>
+    <section class="login-card" :class="{ 'login-card--demo': demoMode }" aria-labelledby="login-title">
       <h2 id="login-title">登录评审平台</h2>
       <p class="login-card__intro">{{ demoMode ? '按身份来源选择登录方式' : '请使用学校或平台分配的账号登录' }}</p>
 
@@ -134,89 +133,113 @@ async function submitFormalLogin() {
 
 <style scoped>
 .login-card {
-  width: min(100%, 38rem);
-  padding: clamp(1.5rem, 3vw, 2.5rem);
-  border: 1px solid #dce3e9;
-  background: white;
-  box-shadow: 0 1.5rem 4rem rgb(31 55 76 / 0.1);
+  width: min(100%, 25rem);
 }
 
-.login-card__eyebrow {
-  margin: 0 0 0.5rem;
-  color: #5b6b7a;
-  font-family: var(--font-data);
-  font-size: 0.6875rem;
-  font-weight: 700;
-  letter-spacing: 0.14em;
+.login-card--demo {
+  width: min(100%, 34rem);
 }
 
 .login-card h2 {
   margin: 0;
-  color: #1f2d3a;
+  color: var(--color-text-strong);
   font-family: var(--font-display);
   font-size: 1.75rem;
+  font-weight: 700;
+  line-height: 1.4;
 }
 
 .login-card__intro {
-  margin: 0.625rem 0 1.5rem;
-  color: #687682;
-  font-size: 0.8125rem;
+  margin: 0.375rem 0 1.75rem;
+  color: var(--color-text-secondary);
+  font-size: 0.875rem;
   line-height: 1.65;
 }
 
 .login-form {
   display: grid;
-  gap: 0.875rem;
+  gap: 1.125rem;
 }
 
-.login-form label,
-.login-form label span {
+.login-form label {
   display: grid;
-  gap: 0.375rem;
+  gap: 0.5rem;
 }
 
 .login-form label span {
-  color: #33414d;
-  font-size: 0.8125rem;
-  font-weight: 650;
+  color: var(--color-text-primary);
+  font-size: 0.875rem;
+  font-weight: 550;
 }
 
 .login-form input {
   width: 100%;
-  height: 2.75rem;
+  height: var(--control-height-touch);
   padding: 0 0.75rem;
-  border: 1px solid #cbd4dc;
-  border-radius: 0.375rem;
-  background: #fbfcfe;
-  color: #212121;
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--color-bg);
+  color: var(--color-text-primary);
+  transition: border-color var(--duration-fast);
 }
 
-.login-form button {
-  min-height: 2.75rem;
-  border-radius: 0.375rem;
-  font-weight: 650;
-  cursor: pointer;
+.login-form input::placeholder {
+  color: var(--color-text-tertiary);
+  opacity: 1;
+}
+
+.login-form input:hover {
+  border-color: var(--color-border-hover);
+}
+
+.login-form input:focus-visible {
+  border-color: var(--color-focus);
+  outline-offset: 0;
 }
 
 .login-form__submit {
-  border: 1px solid #1b4f8a;
-  background: #1b4f8a;
-  color: white;
+  min-height: var(--control-height-touch);
+  margin-top: 0.375rem;
+  border: 1px solid var(--color-primary);
+  border-radius: var(--radius-sm);
+  background: var(--color-primary);
+  color: var(--color-text-inverse);
+  font-weight: 600;
+  cursor: pointer;
+  transition: border-color var(--duration-fast), background-color var(--duration-fast);
+}
+
+.login-form__submit:enabled:hover {
+  border-color: var(--color-primary-hover);
+  background: var(--color-primary-hover);
+}
+
+.login-form__submit:enabled:active {
+  border-color: var(--color-primary-active);
+  background: var(--color-primary-active);
+}
+
+.login-form__submit:disabled {
+  opacity: 0.6;
+  cursor: default;
 }
 
 .login-form__notice {
   margin: 0;
   padding: 0.625rem 0.75rem;
-  background: #fff6e8;
-  color: #8d440c;
-  font-size: 0.75rem;
+  border: 1px solid var(--color-status-warning-border);
+  border-radius: var(--radius-sm);
+  background: var(--color-status-warning-bg);
+  color: var(--color-status-warning-fg);
+  font-size: 0.8125rem;
+  line-height: 1.6;
 }
 
 .login-help {
-  margin-top: .625rem;
+  margin-top: 0.75rem;
   color: var(--color-text-secondary);
-  font-size: .8125rem;
-  line-height: 1.65;
+  font-size: 0.8125rem;
+  line-height: 1.7;
 }
 
 .login-help summary {
@@ -227,19 +250,26 @@ async function submitFormalLogin() {
   cursor: pointer;
 }
 
+.login-help summary:hover {
+  color: var(--color-primary-active);
+}
+
 .login-help ul {
-  margin: .375rem 0;
-  padding: 0;
+  display: grid;
+  gap: 0.25rem;
+  margin: 0.5rem 0;
+  padding: 0.75rem 0 0;
+  border-top: 1px solid var(--color-border);
   list-style: none;
 }
 
-.login-help strong { margin-right: .4em; color: var(--color-text-primary); }
+.login-help strong { margin-right: .4em; color: var(--color-text-primary); font-weight: 600; }
 .login-help p { margin: 0; }
 
 .demo-entry {
-  margin-top: 1.5rem;
+  margin-top: 1.75rem;
   padding-top: 1.25rem;
-  border-top: 1px solid #dfe5ea;
+  border-top: 1px solid var(--color-border);
 }
 
 .demo-entry__heading {
@@ -251,14 +281,15 @@ async function submitFormalLogin() {
 }
 
 .demo-entry__heading span {
-  color: #123d6b;
-  font-size: 0.8125rem;
-  font-weight: 750;
+  color: var(--color-text-strong);
+  font-size: 0.875rem;
+  font-weight: 600;
 }
 
-.demo-entry__heading small {
-  color: #78848e;
-  font-size: 0.6875rem;
+.demo-entry__heading small,
+.demo-entry__grid small {
+  color: var(--color-text-secondary);
+  font-size: 0.75rem;
 }
 
 .demo-entry__grid {
@@ -271,22 +302,19 @@ async function submitFormalLogin() {
   display: grid;
   gap: 0.125rem;
   padding: 0.625rem 0.75rem;
-  border: 1px solid #d1dbe3;
-  border-radius: 0.375rem;
-  background: #f7f9fb;
-  color: #33414d;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  background: var(--color-bg);
+  color: var(--color-text-primary);
+  font-size: 0.875rem;
   text-align: left;
   cursor: pointer;
+  transition: border-color var(--duration-fast), background-color var(--duration-fast);
 }
 
 .demo-entry__grid button:hover {
-  border-color: #6d95bf;
-  background: #edf3f9;
-}
-
-.demo-entry__grid small {
-  color: #74818c;
-  font-size: 0.6875rem;
+  border-color: var(--color-border-hover);
+  background: var(--color-primary-50);
 }
 
 @media (max-width: 480px) {

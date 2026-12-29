@@ -57,50 +57,49 @@ const displayLabel = computed(() => props.label ?? statusLabels[props.status] ??
 .overdue-tag {
   display: inline-flex;
   align-items: center;
-  min-height: 1.625rem;
-  padding: 0.125rem 0.625rem;
+  padding: 0.0625rem 0.5rem;
   border: 1px solid transparent;
-  border-radius: 999px;
+  border-radius: var(--radius-xs);
   font-size: 0.75rem;
-  font-weight: 650;
-  line-height: 1.25;
+  font-weight: 550;
+  line-height: 1.25rem;
   white-space: nowrap;
 }
 
 .status-tag--neutral {
-  color: #4b5966;
-  background: #edf1f4;
-  border-color: #d7dee4;
+  color: var(--color-status-neutral-fg);
+  background: var(--color-status-neutral-bg);
+  border-color: var(--color-status-neutral-border);
 }
 
 .status-tag--primary {
-  color: #123d6b;
-  background: #e8f0f9;
-  border-color: #c7d6e6;
+  color: var(--color-status-primary-fg);
+  background: var(--color-status-primary-bg);
+  border-color: var(--color-status-primary-border);
 }
 
 .status-tag--success {
-  color: #1f6326;
-  background: #edf7ee;
-  border-color: #b9dcbc;
+  color: var(--color-status-success-fg);
+  background: var(--color-status-success-bg);
+  border-color: var(--color-status-success-border);
 }
 
 .status-tag--warning,
 .overdue-tag {
-  color: #9c3d00;
-  background: #fff3e8;
-  border-color: #f3c59f;
+  color: var(--color-status-warning-fg);
+  background: var(--color-status-warning-bg);
+  border-color: var(--color-status-warning-border);
 }
 
 .status-tag--processing {
-  color: var(--color-result-processing);
-  background: var(--color-result-processing-soft);
-  border-color: #d5cee5;
+  color: var(--color-status-processing-fg);
+  background: var(--color-status-processing-bg);
+  border-color: var(--color-status-processing-border);
 }
 
 .status-tag--danger {
-  color: #9e2020;
-  background: #fceded;
-  border-color: #e9b8b8;
+  color: var(--color-status-danger-fg);
+  background: var(--color-status-danger-bg);
+  border-color: var(--color-status-danger-border);
 }
 </style>

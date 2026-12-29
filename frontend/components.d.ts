@@ -12,7 +12,6 @@ export {}
 declare module 'vue' {
   export interface GlobalComponents {
     AppHeader: typeof import('./src/components/app/AppHeader.vue')['default']
-    AppSidebar: typeof import('./src/components/app/AppSidebar.vue')['default']
     BlindRail: typeof import('./src/components/app/BlindRail.vue')['default']
     BrandMark: typeof import('./src/components/app/BrandMark.vue')['default']
     CatalogMultiSelect: typeof import('./src/components/app/CatalogMultiSelect.vue')['default']

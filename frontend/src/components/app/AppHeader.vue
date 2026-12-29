@@ -60,20 +60,20 @@ async function logout() {
 <style scoped>
 .app-header {
   display: flex;
-  min-height: 4rem;
+  min-height: 3.75rem;
   gap: 1rem;
   align-items: center;
-  padding: 0 1.25rem;
-  border-bottom: 1px solid #dfe5ea;
-  background: rgb(255 255 255 / 0.94);
-  backdrop-filter: blur(10px);
+  padding: 0 clamp(1rem, 2.5vw, 2.5rem);
+  border-bottom: 1px solid var(--color-border);
+  background: var(--color-bg);
 }
 
 .app-header__context {
   padding-left: 1rem;
-  border-left: 1px solid #dce3e9;
-  color: #596875;
+  border-left: 1px solid var(--color-border);
+  color: var(--color-text-secondary);
   font-size: 0.8125rem;
+  line-height: 1.5;
 }
 
 .app-header__actions {
@@ -84,45 +84,62 @@ async function logout() {
 }
 
 .app-header__user {
-  color: #33414d;
+  max-width: 13rem;
+  overflow: hidden;
+  color: var(--color-text-primary);
   font-size: 0.8125rem;
   font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
-.app-header__switch {
-  padding: 0.3rem 0.55rem;
-  border: 1px solid #c3ced7;
-  border-radius: 0.3rem;
-  color: #31526e;
-  font-size: 0.7rem;
-  text-decoration: none;
-}
+.app-header__switch,
 .app-header__logout {
+  display: inline-flex;
+  min-height: 2rem;
   flex: none;
-  padding: .45rem .625rem;
-  border: 1px solid var(--color-border);
-  border-radius: .3rem;
-  font-size: .8125rem;
-  color: #1b4f8a;
+  align-items: center;
+  padding: 0 0.75rem;
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--color-bg);
+  color: var(--color-primary);
+  font-size: 0.8125rem;
+  text-decoration: none;
+  cursor: pointer;
+  transition: border-color var(--duration-fast), background-color var(--duration-fast);
 }
-.app-header__logout:hover { background: #f3f7fb; }
-.app-header__user { max-width: 13rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+.app-header__switch:hover,
+.app-header__logout:enabled:hover {
+  border-color: var(--color-border-hover);
+  background: var(--color-primary-50);
+}
+
+.app-header__logout:disabled {
+  color: var(--color-text-secondary);
+  cursor: default;
+}
+
 @media (max-width: 640px) {
-  .app-header { padding: 0 .75rem; gap: .5rem; }
+  .app-header { padding-inline: 1rem; gap: .5rem; }
   .app-header__context { display: none; }
-  .app-header__actions { gap: .375rem; min-width: 0; }
+  .app-header__actions { gap: .5rem; min-width: 0; }
+  .app-header__switch, .app-header__logout { min-height: 2.25rem; }
 }
 
 .sidebar .app-header__context { overflow-wrap: anywhere; }
 @media (min-width: 1150px) {
-  .sidebar { position: sticky; top: 0; flex-direction: column; align-items: stretch; gap: 0; padding: 1.55rem .875rem 1rem; border: 0; border-right: 1px solid #dce4ee; background: #f3f6fa; height: 100dvh; min-height: 0; overflow: auto; }
-  .sidebar .brand { margin: 0 .875rem; }
-  .sidebar .app-header__context { margin: 1.25rem .8rem .3rem; padding: 0 0 1rem; border: 0; border-bottom: 1px solid #dce4ee; }
-  .sidebar .app-header__actions { margin: auto 0 0; padding: 1rem .45rem .25rem; border-top: 1px solid #dce4ee; justify-content: space-between; }
-  .sidebar .app-header__logout { padding: .4rem; border: none; cursor: pointer; }
+  .sidebar { position: sticky; top: 0; flex-direction: column; align-items: stretch; gap: 0; padding: 1.5rem .75rem .75rem; border: 0; border-right: 1px solid var(--color-border); background: var(--color-page); height: 100dvh; min-height: 0; overflow: auto; }
+  .sidebar .brand { margin: 0 .75rem; }
+  .sidebar .app-header__context { margin: .875rem .75rem 0; padding: 0 0 1rem; border: 0; border-bottom: 1px solid var(--color-border); }
+  .sidebar .app-header__actions { margin: auto 0 0; padding: .75rem .25rem 0 .75rem; border-top: 1px solid var(--color-border); justify-content: space-between; }
+  .sidebar .app-header__user { min-width: 0; }
+  .sidebar .app-header__logout { padding-inline: .5rem; border-color: transparent; background: none; }
+  .sidebar .app-header__logout:enabled:hover { background: var(--color-primary-soft); }
 }
 @media (max-width: 1149px) {
-  .sidebar { flex-wrap: wrap; padding-top: .65rem; gap: .5rem; }
+  .sidebar { flex-wrap: wrap; padding-top: .75rem; gap: .5rem 1rem; }
   .sidebar .app-header__user { max-width: 6rem; }
 }
 </style>

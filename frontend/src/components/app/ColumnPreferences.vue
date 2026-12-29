@@ -58,7 +58,8 @@ async function close() {
           <li v-for="(column, index) in preferences.orderedColumns.value" :key="column.id" :data-column-option="column.id" tabindex="0"
             @dragover.prevent @drop.prevent="drop(index)"
             @keydown.up.prevent="move(column.id, index - 1)" @keydown.down.prevent="move(column.id, index + 1)">
-            <span :draggable="column.id !== 'actions'" :data-column-drag="column.id" class="drag-handle" aria-hidden="true" @dragstart="startDrag($event, column.id)" @dragend="dragged = null"><Rank /></span>
+            <span v-if="column.id === 'actions'" class="drag-spacer" aria-hidden="true" />
+            <span v-else draggable="true" :data-column-drag="column.id" class="drag-handle" aria-hidden="true" @dragstart="startDrag($event, column.id)" @dragend="dragged = null"><Rank /></span>
             <label><input type="checkbox" :data-column-toggle="column.id" :checked="preferences.visibleColumns.value.some(c => c.id === column.id)" :disabled="column.required || column.id === 'actions'" @change="preferences.setVisible(column.id, ($event.target as HTMLInputElement).checked)">{{ column.label }}</label>
             <button type="button" :disabled="index === 0 || column.id === 'actions'" :aria-label="`上移${column.label}`" @click="move(column.id, index - 1)">上移</button>
             <button type="button" :disabled="column.id === 'actions' || index >= preferences.orderedColumns.value.length - 2" :aria-label="`下移${column.label}`" @click="move(column.id, index + 1)">下移</button>
@@ -72,27 +73,37 @@ async function close() {
 </template>
 
 <style scoped>
-.column-preferences { position:relative; font-size:.8rem; margin-left:auto; }
-button { border: 1px solid #cbd8e3; border-radius: .3rem; background: white; color: #1b4f8a; padding: .35rem .65rem; cursor: pointer; transition: transform .15s, background .15s; }
-button:hover:not(:disabled) { background: #edf4fc; transform: translateY(-1px); }
-button:active:not(:disabled) { transform: scale(.97); }
-button:disabled { opacity: .45; cursor: default; }
+.column-preferences { position:relative; margin-left:auto; font-size:.8125rem; }
+button {
+  padding:.3rem .625rem; border:1px solid var(--color-border-strong); border-radius:var(--radius-sm);
+  background:var(--color-bg); color:var(--color-primary); cursor:pointer;
+  transition:border-color var(--duration-fast),background-color var(--duration-fast);
+}
+button:hover:not(:disabled) { border-color:var(--color-border-hover); background:var(--color-primary-50); }
+button:active:not(:disabled) { background:var(--color-primary-soft); }
+button:disabled { color:var(--color-text-disabled); cursor:default; }
 .column-panel {
   position:absolute; z-index:4; top:calc(100% + .5rem); right:0;
   width:min(26rem,calc(100vw - 2.5rem)); max-height:min(65dvh,calc(var(--available) - 1.5rem)); overflow:auto;
-  padding:.8rem; background:white; border:1px solid #cbd8e3; border-radius:.4rem; box-shadow:0 5px 18px #19365220;
+  padding:.875rem 1rem 1rem; border:1px solid var(--color-border); border-radius:var(--radius-md);
+  background:var(--color-bg); color:var(--color-text-body); box-shadow:var(--shadow-md);
 }
 .column-panel.above { top:auto; bottom:calc(100% + .5rem); }
-header, li { display: flex; align-items: center; gap: .5rem; }
-header { justify-content: space-between; }
-p { color: #617181; line-height: 1.6; }
-ul { padding: 0; list-style: none; }
-li { padding: .4rem 0; border-bottom: 1px solid #edf1f4; transition: background .15s; }
-li:focus { outline: 2px solid #6192cc; outline-offset: 2px; }
-label { display: flex; align-items: center; flex: 1; gap: .4rem; }
-.drag-handle svg { width: 1rem; height: 1rem; }
-.drag-handle { cursor: grab; color: #617181; padding: .3rem; }
-.column-panel-enter-active, .column-panel-leave-active, .column-option-move { transition: opacity .18s, transform .18s; }
-.column-panel-enter-from, .column-panel-leave-to { opacity: 0; transform: translateY(-.4rem); }
-@media (prefers-reduced-motion: reduce) { *, .column-panel-enter-active, .column-panel-leave-active, .column-option-move { transition: none; } }
+header, li { display:flex; align-items:center; gap:.5rem; }
+header { justify-content:space-between; }
+header strong { color:var(--color-text-strong); font-size:.9375rem; font-weight:600; }
+p { margin:.375rem 0 .625rem; color:var(--color-text-secondary); line-height:1.6; }
+ul { margin:0 0 .875rem; padding:0; border-top:1px solid var(--color-border); list-style:none; }
+li { min-height:2.75rem; border-bottom:1px solid var(--color-border-subtle); border-radius:var(--radius-xs); transition:background-color var(--duration-fast); }
+li:hover { background:var(--color-surface-hover); }
+li:focus { outline:2px solid var(--color-focus); outline-offset:-2px; }
+label { display:flex; flex:1; align-items:center; gap:.5rem; min-width:0; color:var(--color-text-primary); }
+input { accent-color:var(--color-primary); }
+.drag-handle, .drag-spacer { flex:none; width:1.75rem; }
+.drag-handle { display:grid; place-items:center; height:1.75rem; color:var(--color-text-tertiary); cursor:grab; }
+.drag-handle:active { cursor:grabbing; }
+.drag-handle svg { width:1rem; height:1rem; }
+.column-panel-enter-active, .column-panel-leave-active, .column-option-move { transition:opacity var(--duration-base) var(--ease-standard),transform var(--duration-base) var(--ease-standard); }
+.column-panel-enter-from, .column-panel-leave-to { opacity:0; transform:translateY(-.375rem); }
+@media (prefers-reduced-motion:reduce) { .column-panel-enter-active, .column-panel-leave-active, .column-option-move { transition:none; } }
 </style>

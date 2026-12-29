@@ -14,7 +14,7 @@ related_documents:
 
 # UI 设计系统
 
-> 本文保留早期设计草案。真实页面的列表、详情与表单交互见 9.2 和 9.3，共用变量见[前端主题](../frontend/src/styles/theme.css)。[页面设计简报](superpowers/specs/2026-11-04-ui-agent-brief.md)记录候选方案，落地范围和验收以[当前状态](CURRENT.md)为准。
+> 本文保留早期设计草案。颜色、字体、外壳与共用组件以[设计规范](../DESIGN.md)为准，第 2 节色值已过时。真实页面的列表、详情与表单交互见 9.2 和 9.3，共用变量见[前端主题](../frontend/src/styles/theme.css)。[页面设计简报](superpowers/specs/2026-11-04-ui-agent-brief.md)记录候选方案，落地范围和验收以[当前状态](CURRENT.md)为准。
 
 ## 1. 设计目标与基调
 

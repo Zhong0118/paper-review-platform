@@ -146,3 +146,22 @@ it('drag and keyboard reorder consistently; focus follows the same column', asyn
   await flushPromises()
   expect(wrapper.get('[data-column-settings]').attributes('aria-expanded')).toBe('false')
 })
+it('fixed actions column offers no drag handle while staying focusable and described', async () => {
+  const wrapper = mount(SchoolThesisTable, { props:{rows:[paper], preferenceIdentity:identity}, attachTo: document.body })
+  await wrapper.get('[data-column-settings]').trigger('click')
+  const options = wrapper.findAll('[data-column-option]')
+  const fixed = options.at(-1)!
+  expect(fixed.attributes('data-column-option')).toBe('actions')
+  expect(fixed.find('[data-column-drag], [draggable="true"], .drag-handle, svg').exists()).toBe(false)
+  for (const option of options.slice(0, -1)) {
+    expect(option.get('[data-column-drag]').attributes('draggable')).toBe('true')
+  }
+  expect(fixed.attributes('tabindex')).toBe('0')
+  expect(fixed.get('input[data-column-toggle="actions"]').attributes('disabled')).toBeDefined()
+  expect(fixed.findAll('button').every(button => button.attributes('disabled') !== undefined)).toBe(true)
+  expect(wrapper.get('[data-column-panel]').text()).toContain('操作列固定在最后')
+  const order = () => wrapper.findAll('[data-column-header]').map(x => x.attributes('data-column-header'))
+  const before = order()
+  await fixed.trigger('keydown', {key:'ArrowUp'})
+  expect(order()).toEqual(before)
+})
