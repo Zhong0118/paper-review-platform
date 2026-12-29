@@ -16,7 +16,7 @@ const blocks = computed(() => groups(props.rows, props.axis).map(group => ({
 </script>
 
 <template>
-  <table :aria-label="axis === 'college' ? '学院评审统计' : '学科评审统计'">
+  <div class="frame"><table :aria-label="axis === 'college' ? '学院评审统计' : '学科评审统计'">
     <thead>
       <tr>
         <th scope="col">{{ axis === 'college' ? '学院' : '学科' }}</th>
@@ -50,32 +50,35 @@ const blocks = computed(() => groups(props.rows, props.axis).map(group => ({
         </td>
       </tr>
     </tbody>
-  </table>
+  </table></div>
 </template>
 
 <style scoped>
-table { width:100%; text-align:right; }
-tr { border-bottom:1px solid #dce4ee; }
-th, td { padding:.8rem .6rem; vertical-align:middle; }
+.frame { overflow:hidden; border:1px solid var(--color-border); border-radius:var(--radius-md); background:var(--color-bg); }
+table { width:100%; border-collapse:collapse; text-align:right; }
+tr { border-bottom:1px solid var(--color-border); }
+tbody:last-child tr:last-child { border-bottom:0; }
+th, td { padding:.75rem .6rem; vertical-align:middle; }
 th:first-child { width:27%; text-align:left; padding-left:1rem; overflow-wrap:anywhere; }
 tr > :last-child { padding-right:1rem; }
-thead { color:#506278; background:#f4f7fa; font-size:.81rem; white-space:nowrap; }
+thead { color:var(--color-text-secondary); background:var(--color-surface-header); font-size:.8125rem; white-space:nowrap; }
 thead th { font-weight:500; }
-tbody th { color:#192d43; font-weight:600; padding-block:.4rem; }
+tbody th { color:var(--color-text-strong); font-weight:600; padding-block:.375rem; }
+tbody tr:not(.detail,.active):hover { background:var(--color-surface-hover); }
 button { display:flex; align-items:center; gap:.55rem; width:100%; min-height:2.5rem; text-align:left; cursor:pointer; }
-button svg { width:.85rem; flex:none; color:var(--color-primary); transition:transform .15s ease; }
+button svg { width:.85rem; flex:none; color:var(--color-primary); transition:transform var(--duration-fast) var(--ease-standard); }
 button[aria-expanded=true] svg { transform:rotate(90deg); }
+button:focus-visible { outline-offset:-2px; }
 button:hover, .rate, .active th { color:var(--color-primary); }
 .rate { font-weight:600; }
-small { font-weight:400; color:#52677f; font-size:.78rem; }
+small { font-weight:400; color:var(--color-text-secondary); font-size:.75rem; }
 td small { display:block; }
-.progress { display:inline-block; width:clamp(2.5rem,5vw,5rem); background:#e4ecf5; height:.35rem; border-radius:1rem; overflow:hidden; vertical-align:middle; margin-right:.35rem; }
-.progress i { display:block; height:100%; background:var(--color-primary-hover); }
+.progress { display:inline-block; width:clamp(2.5rem,5vw,5rem); background:var(--color-data-track); height:.375rem; border-radius:var(--radius-xs); overflow:hidden; vertical-align:middle; margin-right:.35rem; }
+.progress i { display:block; height:100%; background:var(--color-data-high); }
 .returned { display:inline-block; min-width:3.6rem; }
-.active { background:var(--color-primary-soft); }
-.detail { background:var(--color-primary-50); font-size:.83rem; }
+.active { background:var(--color-surface-selected); }
+.detail { background:var(--color-surface-header); font-size:.8125rem; }
 .detail th:first-child { padding-left:3.7rem; font-weight:400; }
-@media(prefers-reduced-motion:reduce) { button svg { transition:none; } }
 @media(max-width:1140px) {
   .progress { display:none; }
   .returned { min-width:0; }
@@ -85,11 +88,11 @@ td small { display:block; }
 @media(max-width:830px) {
   table, tbody { display:block; }
   thead { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); }
-  tr { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:.7rem .25rem; padding:.65rem .5rem 1rem; text-align:left; }
+  tr { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:.75rem .25rem; padding:.625rem .875rem 1rem; text-align:left; }
   tr > :last-child, th:first-child, .detail th:first-child, td { padding:0; }
   th:first-child { grid-column:1/-1; }
-  td::before { content:attr(data-label); display:block; color:#52677f; font-size:.76rem; font-weight:400; }
-  .detail { border-left:3px solid #dce4ee; padding-left:.5rem; }
-  .detail th:first-child { padding-left:2.5rem; font-weight:550; }
+  td::before { content:attr(data-label); display:block; color:var(--color-text-secondary); font-size:.75rem; font-weight:400; }
+  .detail { box-shadow:inset 2px 0 var(--color-border-strong); }
+  .detail th:first-child { padding-block:.375rem; font-weight:550; }
 }
 </style>

@@ -60,6 +60,7 @@ const dialog = ref<HTMLElement>()
 let opener: HTMLElement | null = null
 watch(formMode, mode => {
   if (mode) {
+    // 暂停与停用没有输入框，焦点落在「取消」
     dialog.value?.querySelector<HTMLElement>('input,button')?.focus()
   } else {
     opener?.focus()
@@ -326,13 +327,13 @@ onMounted(loadTenants)
           <input type="search" v-model="search" aria-label="搜索学校" placeholder="学校、代码或根组织" :disabled="saving" />
           <select v-model="state" aria-label="学校状态" :disabled="saving"><option value="">全部状态</option><option value="ACTIVE">正常</option><option value="SUSPENDED">已暂停</option></select>
           <button type="button" data-action="reload-tenants" :disabled="loading || saving" @click="loadTenants">刷新</button>
-          <button type="button" :aria-expanded="catalogOpen" @click="catalogOpen = !catalogOpen">官方目录</button>
+          <button type="button" aria-controls="official-catalog" :aria-expanded="catalogOpen" @click="catalogOpen = !catalogOpen">官方目录</button>
           <button type="button" data-action="new-tenant" class="primary" :disabled="loading || saving" @click="openForm('tenant')">新增学校</button>
         </header>
-        <OfficialCatalogImport v-show="catalogOpen" />
-        <p v-if="feedback" role="status" class="feedback">{{ feedback }}</p>
-        <p v-if="loading" role="status">正在加载学校租户…</p>
-        <p v-else-if="listError" role="alert">{{ feedback ? '学校列表刷新失败，无需重复提交。' : '' }}{{ listError }}
+        <OfficialCatalogImport v-show="catalogOpen" id="official-catalog" />
+        <p v-if="feedback" role="status" class="feedback work-note success">{{ feedback }}</p>
+        <p v-if="loading" role="status" class="work-empty">正在加载学校租户…</p>
+        <p v-else-if="listError" role="alert" class="work-note danger">{{ feedback ? '学校列表刷新失败，无需重复提交。' : '' }}{{ listError }}
           <button type="button" @click="loadTenants">重新加载学校</button>
         </p>
         <p v-else-if="rows.length === 0" class="empty">尚无学校租户，可建立首个学校。若还没有院校数据，请先从「官方目录」导入。</p>
@@ -340,7 +341,7 @@ onMounted(loadTenants)
         <section v-else ref="tenantList" class="tenant-list" aria-label="学校租户">
           <div class="work-columns"><span>学校 / 代码</span><span>根组织</span><span>启用管理员</span><span>学校状态</span><span>操作</span></div>
           <article v-for="item in filtered" :key="item.id" class="work-row" :class="{ selected: selectedId === item.id }">
-            <div><strong>{{ item.name }}</strong><small>{{ item.code }}</small></div>
+            <div><strong>{{ item.name }}</strong><small class="code">{{ item.code }}</small></div>
             <span data-label="根组织">{{ item.root_organization.name }}</span>
             <span data-label="启用管理员">{{ item.reviewer_count ? `${item.reviewer_count} 名` : '暂无启用账号' }}</span>
             <span class="work-badge" :class="{active:item.status === 'ACTIVE'}">{{ item.status === 'ACTIVE' ? '正常' : '已暂停' }}</span>
@@ -360,9 +361,9 @@ onMounted(loadTenants)
             <button v-if="collegeView" type="button" class="primary" data-action="new-college" :disabled="saving || detailLoading || !!detailError" @click="openForm('college')">新增学院</button>
             <button v-else type="button" :class="{ primary: selected.status === 'ACTIVE' }" data-action="new-reviewer" :disabled="reviewerLocked" @click="openForm('reviewer')">新增管理员</button>
           </header>
-          <p v-if="selected.status === 'SUSPENDED'" class="account-note">学校已暂停，本校账号暂时无法登录。恢复学校后可管理账号，已停用的账号仍需单独启用。</p>
-          <p v-if="detailLoading" role="status">正在加载{{ collegeView ? '学院' : '管理员' }}…</p>
-          <p v-else-if="detailError" role="alert">
+          <p v-if="selected.status === 'SUSPENDED'" class="account-note work-note warning">学校已暂停，本校账号暂时无法登录。恢复学校后可管理账号，已停用的账号仍需单独启用。</p>
+          <p v-if="detailLoading" class="work-empty" role="status">正在加载{{ collegeView ? '学院' : '管理员' }}…</p>
+          <p v-else-if="detailError" class="work-note danger" role="alert">
             <template v-if="feedback">{{ collegeView ? '学院列表' : '管理员名单' }}刷新失败，无需重复提交。</template>
             {{ detailError }} <button type="button" @click="detailHeading?.focus(); loadDetail()">重试</button>
           </p>
@@ -371,7 +372,7 @@ onMounted(loadTenants)
             <ul v-else aria-label="已启用学院">
               <li v-for="item in colleges" :key="item.id" class="work-row">
                 <div><strong>{{ item.name }}</strong> <span v-if="item.is_root" class="work-badge">根组织</span></div>
-                <span>学院编号 {{ item.external_id }}</span>
+                <span>学院编号 <span class="code">{{ item.external_id }}</span></span>
               </li>
             </ul>
           </div>
@@ -382,7 +383,7 @@ onMounted(loadTenants)
               <li v-for="reviewer in reviewers" :key="reviewer.user_id" class="work-row">
                 <strong>{{ reviewer.display_name }}</strong>
                 <span data-label="用户名">{{ reviewer.username }}</span>
-                <span data-label="管理员编号">{{ reviewer.external_id }}</span>
+                <span data-label="管理员编号"><span class="code">{{ reviewer.external_id }}</span></span>
                 <span class="work-badge" :class="{ active:isEnabled(reviewer) }">{{ isEnabled(reviewer) ? '启用' : '停用' }}</span>
                 <div class="work-actions" role="group" :aria-label="reviewer.display_name + ' · ' + reviewer.username">
                   <button type="button" data-action="reset-reviewer" :disabled="reviewerLocked" @click="openForm('reset', reviewer)">重置密码</button>
@@ -394,18 +395,20 @@ onMounted(loadTenants)
             </ul>
           </div>
         </section>
-        <p v-if="actionError && !formMode" role="alert">{{ actionError }}</p>
+        <p v-if="actionError && !formMode" class="work-note danger" role="alert">{{ actionError }}</p>
       </template>
     </section>
     <template #modal>
       <div v-if="formMode" class="dialog-backdrop" @click.self="closeForm">
         <section ref="dialog" class="form-dialog" role="dialog" aria-modal="true" :aria-label="titles[formMode]" @keydown.esc="closeForm">
           <h2>{{ titles[formMode] }}</h2>
-          <p v-if="formMode !== 'tenant'">{{ selected?.name }}（{{ selected?.code }}）</p>
-          <p v-if="resetTarget">{{ resetTarget.display_name }}（{{ resetTarget.username }} · {{ resetTarget.external_id }}）</p>
+          <div v-if="formMode !== 'tenant'" class="target">
+            <p v-if="resetTarget"><strong>{{ resetTarget.display_name }}</strong>（{{ resetTarget.username }} · {{ resetTarget.external_id }}）</p>
+            <p><component :is="resetTarget ? 'span' : 'strong'">{{ selected?.name }}</component>（{{ selected?.code }}）</p>
+          </div>
           <p v-if="formMode==='reset'">请先核实本人身份。重置后，该管理员的旧密码和所有登录会话将失效。</p>
-          <p v-if="formMode==='suspend'">暂停后，该校所有用户将无法使用本校身份访问平台。各账号的启用状态保持不变。</p>
-          <p v-if="formMode==='disable'">停用后，该管理员的登录会话将失效，无法再使用本校管理权限。其他账号不受影响。</p>
+          <p v-if="formMode==='suspend'">暂停后，该校所有用户将无法使用本校身份访问平台。各账号的启用状态保持不变，之后可恢复学校。</p>
+          <p v-if="formMode==='disable'">停用后，该管理员的登录会话将失效，无法再使用本校管理权限。其他账号不受影响，之后可重新启用。</p>
           <template v-if="formMode === 'tenant'">
             <InstitutionSelector :model-value="institution" :disabled="saving" @update:model-value="selectInstitution" />
             <label>根组织编号<input v-model="tenantForm.orgId" data-field="organization-id"></label>
@@ -427,11 +430,11 @@ onMounted(loadTenants)
             {{ formMode === 'reset' ? '新密码' : '初始密码' }}（12 至 128 个字符）
             <input v-model="password" data-field="password" type="password" autocomplete="new-password" minlength="12">
           </label>
-          <p v-if="actionError" role="alert">{{ actionError }}</p>
+          <p v-if="actionError" class="work-note danger" role="alert">{{ actionError }}</p>
           <div class="dialog-actions">
             <button type="button" :disabled="saving" @click="closeForm">取消</button>
-            <button v-if="formMode==='suspend'" type="button" class="danger" data-action="confirm-suspend" :disabled="saving" @click="changeTenantStatus('SUSPEND')">确认暂停</button>
-            <button v-else-if="formMode==='disable'" type="button" class="danger" data-action="confirm-disable" :disabled="saving" @click="resetTarget && changeReviewerStatus(resetTarget)">确认停用</button>
+            <button v-if="formMode==='suspend'" type="button" class="danger" data-action="confirm-suspend" :disabled="saving" @click="changeTenantStatus('SUSPEND')">确认暂停学校</button>
+            <button v-else-if="formMode==='disable'" type="button" class="danger" data-action="confirm-disable" :disabled="saving" @click="resetTarget && changeReviewerStatus(resetTarget)">确认停用管理员</button>
             <button v-else-if="formMode === 'tenant'" type="button" data-action="submit-tenant" :disabled="saving" @click="submitTenant">{{ saving ? '提交中…' : '建立学校' }}</button>
             <button v-else-if="formMode === 'reviewer'" type="button" data-action="submit-reviewer" :disabled="saving" @click="submitReviewer">{{ saving ? '提交中…' : '建立管理员' }}</button>
             <button v-else-if="formMode === 'college'" type="submit" form="college-form" data-action="submit-college" :disabled="saving">{{ saving ? '提交中…' : '新增学院' }}</button>
@@ -444,27 +447,62 @@ onMounted(loadTenants)
 </template>
 
 <style scoped>
-.tenant-page {display:grid;gap:1rem;grid-template-columns:minmax(0,1fr)}
-.tenant-list {--columns:1.6fr 1fr 1fr 6rem 7rem; max-height:42vh;overflow:auto;scroll-padding-top:3rem}
-.tenant-list button[aria-pressed=true] {text-decoration:underline;text-underline-offset:.35rem}
-.tenant-list .work-columns {position:sticky;top:0}
-.tenant-list,.reviewer-panel {border:1px solid #d8e0e6;background:white;border-radius:.4rem}
-.tenant-list .selected {background:#edf5ff;box-shadow:inset 3px 0 var(--color-primary)}
-.reviewer-panel {padding:1rem;display:grid;gap:.75rem}
-.reviewer-panel h2 {font-size:1.03rem;margin-right:auto;overflow-wrap:anywhere}
-.account-note {font-size:.875rem;color:var(--color-text-secondary)}
-.feedback,.form-dialog p {overflow-wrap:anywhere}
-.tenant-page [role="alert"] button {color:var(--color-primary);font-weight:600}
-.reviewer-list {--columns:1fr 1.4fr 1fr 6rem 9rem}
-.college-list {--columns:minmax(0,1fr) minmax(0,1fr)}
-#college-form {display:grid;gap:.7rem}
-#last-reviewer {grid-column:1/-1}
+.tenant-page { display:grid; grid-template-columns:minmax(0,1fr); gap:1rem; color:var(--color-text-body); font-size:.875rem; font-variant-numeric:tabular-nums; }
+.tenant-list,.reviewer-panel { border:1px solid var(--color-border); border-radius:var(--radius-md); background:var(--color-bg); }
+.tenant-list { --columns:1.6fr 1fr 1fr 6rem 7rem; max-height:42vh; overflow:auto; scroll-padding-top:3rem; }
+.tenant-list .work-columns { position:sticky; top:0; }
+.tenant-list .work-row:last-child { border-bottom:0; }
+.tenant-list .selected { background:var(--color-surface-selected); box-shadow:inset 2px 0 var(--color-primary); }
+.tenant-list button[aria-pressed=true] { text-decoration:underline; text-underline-offset:.35rem; }
+.tenant-list button:focus-visible { outline-offset:-2px; }
+.code { font-family:var(--font-data); font-size:.8125rem; }
+
+/* 所选学校的管理员与学院 */
+.reviewer-panel { display:grid; grid-template-columns:minmax(0,1fr); gap:.75rem; padding:1rem; }
+.reviewer-panel h2 { min-width:0; margin-right:auto; color:var(--color-text-strong); font-size:1.125rem; font-weight:600; overflow-wrap:anywhere; }
+.reviewer-list { --columns:1fr 1.4fr 1fr 6rem 9rem; }
+.college-list { --columns:minmax(0,1fr) minmax(0,1fr); }
+.reviewer-panel li:last-child { border-bottom:0; }
+.work-actions button:disabled { color:var(--color-text-disabled); opacity:1; }
+#last-reviewer { grid-column:1/-1; }
 @media(min-width:901px) {
-  #last-reviewer {text-align:right;margin-top:-.4rem}
+  #last-reviewer { margin-top:-.4rem; text-align:right; }
 }
-.work-tools .danger {color:var(--color-danger)}
-.dialog-actions button:last-child {background:var(--color-primary);color:white}
-.dialog-actions button.danger {background:var(--color-danger)}
-@media(max-width:900px){.work-row {padding-inline:.8rem}}
-.empty{padding:1.1rem;border:1px dashed #cbd7df;color:#687681}.feedback{color:#28642d}.dialog-backdrop{position:fixed;inset:0;z-index:30;display:grid;place-items:center;background:#152b3c99;padding:1rem}.form-dialog{display:grid;gap:.7rem;width:min(34rem,100%);max-height:90vh;overflow:auto;padding:1.4rem;background:#fff;border-radius:.5rem;box-shadow:0 1rem 3rem #10223140}.form-dialog h2{margin:0 0 .3rem}.form-dialog label{display:grid;gap:.25rem;font-size:.78rem;color:#435461}.form-dialog input{padding:.55rem;border:1px solid #b8c8d2;border-radius:.25rem;font:inherit}.dialog-actions{display:flex;justify-content:flex-end;gap:.5rem;margin-top:.5rem}.dialog-actions button{padding:.6rem .9rem;border:1px solid #b8c8d2;border-radius:.3rem;background:#fff;cursor:pointer}button:disabled{opacity:.55;cursor:not-allowed}
+.work-tools button.danger { border-color:var(--color-status-danger-border); color:var(--color-danger); }
+.work-tools button.danger:enabled:hover { border-color:var(--color-danger); background:var(--color-status-danger-bg); }
+.empty { padding:1.5rem 1rem; color:var(--color-text-secondary); text-align:center; line-height:1.7; }
+
+/* 弹窗 */
+.dialog-backdrop { position:fixed; z-index:30; inset:0; display:grid; grid-template-columns:minmax(0,1fr); place-items:center; padding:1rem; background:var(--color-overlay); }
+.form-dialog { display:grid; grid-template-columns:minmax(0,1fr); gap:.875rem; width:min(34rem,100%); max-height:90dvh; overflow:auto; padding:1.25rem 1.5rem; border:1px solid var(--color-border); border-radius:var(--radius-md); background:var(--color-bg); box-shadow:var(--shadow-lg); color:var(--color-text-body); font-size:.875rem; line-height:1.65; font-variant-numeric:tabular-nums; }
+.form-dialog h2 { color:var(--color-text-strong); font-size:1.125rem; font-weight:600; }
+.form-dialog p { overflow-wrap:anywhere; }
+.target { padding:.75rem 1rem; border:1px solid var(--color-border); border-radius:var(--radius-sm); background:var(--color-surface-header); }
+.target strong { color:var(--color-text-strong); font-weight:600; }
+#college-form { display:grid; gap:.875rem; }
+.form-dialog label { display:grid; gap:.375rem; min-width:0; color:var(--color-text-primary); font-size:.8125rem; font-weight:550; }
+.form-dialog label > input { min-width:0; min-height:var(--control-height); padding:.375rem .75rem; border:1px solid var(--color-border-strong); border-radius:var(--radius-sm); background:var(--color-bg); color:var(--color-text-primary); font-size:.875rem; font-weight:400; transition:border-color var(--duration-fast); }
+.form-dialog label > input:enabled:hover { border-color:var(--color-border-hover); }
+.form-dialog label > input:focus-visible { border-color:var(--color-focus); outline-offset:0; }
+.form-dialog label > input:disabled { background:var(--color-fill); color:var(--color-text-secondary); }
+.dialog-actions { display:flex; flex-wrap:wrap; justify-content:flex-end; gap:.625rem; margin-top:.25rem; }
+.dialog-actions button { min-height:var(--control-height); padding:0 1rem; border:1px solid var(--color-border-strong); border-radius:var(--radius-sm); background:var(--color-bg); color:var(--color-text-body); font-weight:550; cursor:pointer; transition:background-color var(--duration-fast),border-color var(--duration-fast); }
+.dialog-actions button:enabled:hover { border-color:var(--color-border-hover); background:var(--color-surface-hover); }
+.dialog-actions button:last-child { border-color:var(--color-primary); background:var(--color-primary); color:var(--color-text-inverse); }
+.dialog-actions button:last-child:enabled:hover { border-color:var(--color-primary-hover); background:var(--color-primary-hover); }
+.dialog-actions button.danger { border-color:var(--color-danger); background:var(--color-danger); }
+.dialog-actions button.danger:enabled:hover { border-color:var(--color-danger-hover); background:var(--color-danger-hover); }
+.dialog-actions button:disabled { opacity:.55; cursor:not-allowed; }
+@media(max-width:900px) {
+  .work-row { padding-inline:.875rem; }
+  .reviewer-panel .work-row { padding-inline:0; }
+}
+@media(max-width:640px) {
+  /* 标题与新增同行，搜索独占一行，其余工具随后 */
+  .tenant-page > .work-tools > :is(select,button):not([data-action=new-tenant]) { order:3; }
+  .reviewer-panel h2 { flex-basis:100%; }
+  .form-dialog { padding:1rem; }
+  .form-dialog label > input { min-height:var(--control-height-touch); font-size:1rem; }
+  .dialog-actions button { flex:1; min-height:2.5rem; }
+}
 </style>

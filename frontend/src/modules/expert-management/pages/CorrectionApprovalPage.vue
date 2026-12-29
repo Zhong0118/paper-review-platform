@@ -333,15 +333,15 @@ onMounted(() => {
 }
 
 .correction-page__error {
-  border: 1px solid #e5b6b6;
-  background: #fceded;
-  color: #9c2929;
+  border: 1px solid var(--color-status-danger-border);
+  background: var(--color-status-danger-bg);
+  color: var(--color-status-danger-fg);
 }
 
 .correction-page__feedback {
-  border: 1px solid #c9dcf0;
-  background: #eef5fc;
-  color: #1b4f8a;
+  border: 1px solid var(--color-status-success-border);
+  background: var(--color-status-success-bg);
+  color: var(--color-status-success-fg);
 }
 
 .correction-page__filters {
@@ -381,8 +381,8 @@ onMounted(() => {
 }
 
 .correction-list {
-  border: 1px solid #d8e0e6;
-  background: #fff;
+  border: 1px solid var(--color-border);
+  background: var(--color-bg);
 }
 
 .correction-list__head,
@@ -395,25 +395,25 @@ onMounted(() => {
 }
 
 .correction-list__head {
-  background: #f6f8fa;
-  color: #687681;
+  background: var(--color-surface-header);
+  color: var(--color-text-secondary);
   font-size: 0.65rem;
   font-weight: 650;
 }
 
 .correction-list__row {
-  border-top: 1px solid #e5eaee;
-  color: #52626e;
+  border-top: 1px solid var(--color-border-subtle);
+  color: var(--color-text-body);
   font-size: 0.7rem;
 }
 
 .correction-list__row code {
-  color: #1b4f8a;
+  color: var(--color-primary);
   font-family: var(--font-data);
 }
 
 .correction-list__row time {
-  color: #7c8993;
+  color: var(--color-text-secondary);
   font-family: var(--font-data);
   font-size: 0.65rem;
 }
@@ -421,32 +421,32 @@ onMounted(() => {
 .correction-list__row mark {
   justify-self: start;
   padding: 0.18rem 0.4rem;
-  border-radius: 0.25rem;
-  background: #eef2f5;
-  color: #53636f;
+  border-radius: var(--radius-xs);
+  background: var(--color-status-neutral-bg);
+  color: var(--color-status-neutral-fg);
   font-size: 0.68rem;
 }
 
 .correction-list__row mark[data-status='PENDING'] {
-  background: #fdf3df;
-  color: #8a6114;
+  background: var(--color-status-warning-bg);
+  color: var(--color-status-warning-fg);
 }
 
 .correction-list__row mark[data-status='APPROVED'] {
-  background: #e5f2e7;
-  color: #2e6b3b;
+  background: var(--color-status-success-bg);
+  color: var(--color-status-success-fg);
 }
 
 .correction-list__row mark[data-status='REJECTED'] {
-  background: #fbeaea;
-  color: #9c2929;
+  background: var(--color-status-danger-bg);
+  color: var(--color-status-danger-fg);
 }
 
 .correction-list__row button {
   justify-self: start;
   border: 0;
   background: transparent;
-  color: #1b4f8a;
+  color: var(--color-primary);
   font-weight: 650;
   cursor: pointer;
 }
@@ -454,8 +454,8 @@ onMounted(() => {
 .correction-list__empty {
   margin: 0;
   padding: 1rem;
-  border-top: 1px solid #e5eaee;
-  color: #7c8993;
+  border-top: 1px solid var(--color-border-subtle);
+  color: var(--color-text-secondary);
   font-size: 0.72rem;
 }
 
@@ -466,7 +466,7 @@ onMounted(() => {
   display: grid;
   place-items: center;
   padding: 1rem;
-  background: color-mix(in srgb, var(--color-primary-active) 50%, transparent);
+  background: var(--color-overlay);
 }
 
 .detail-sheet {
@@ -474,7 +474,7 @@ onMounted(() => {
   max-height: 90vh;
   overflow-y: auto;
   border-radius: var(--radius-md);
-  box-shadow: var(--shadow-md);
+  box-shadow: var(--shadow-lg);
 }
 
 .action-dialog {
@@ -484,7 +484,7 @@ onMounted(() => {
   padding: 1.25rem;
   border-radius: var(--radius-md);
   background: var(--color-bg);
-  box-shadow: var(--shadow-md);
+  box-shadow: var(--shadow-lg);
 }
 
 .action-dialog h2 {

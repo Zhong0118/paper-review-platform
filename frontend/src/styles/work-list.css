@@ -1,7 +1,7 @@
 /* Shared by real-mode work queues. Each list sets its own desktop columns. */
 
-/* School dialogs block interaction, including wheel and touch scrolling behind them. */
-html:has(.portal-layout__background.school[inert], .portal-layout__background.school dialog:modal) {
+/* Dialogs block interaction, including wheel and touch scrolling behind them. */
+html:has(.portal-layout__background[inert], .portal-layout__background dialog:modal) {
   overflow:hidden;
 }
 

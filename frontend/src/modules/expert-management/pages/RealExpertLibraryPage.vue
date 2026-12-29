@@ -51,6 +51,18 @@ const visible = computed(() => {
     && [row.display_name, row.username, row.unit].some(s => s?.toLowerCase().includes(needle)))
 })
 const matchedCount = computed(() => Object.keys(applied.value).length)
+const filterNames: Record<string, string> = {
+  discipline_code:'学科', secondary_discipline:'二级学科', research_direction:'研究方向', keyword:'关键词', title:'职称',
+  province_name:'省份', doctoral_supervisor:'博导', masters_supervisor:'硕导', profile_status:'资料核对',
+}
+const filterValues: Record<string, string> = {
+  true:'是', false:'否', unknown:'未知', pending:'变更待审核', missing:'资料有缺项', unchecked:'从未核对', stale:'满一年未更新',
+}
+const filterSummary = computed(() => Object.entries(applied.value).map(([key, value]) => {
+  if (key === 'discipline_code') value = disciplineName(value)
+  if (key === 'profile_status' || key === 'doctoral_supervisor' || key === 'masters_supervisor') value = filterValues[value] ?? value
+  return `${filterNames[key]}：${value}`
+}).join('　'))
 const filtering = computed(() => Boolean(query.value.trim() || qualification.value || service.value || matchedCount.value))
 const inResults = computed(() => visible.value.some(row => row.id === notice.value?.id))
 const workspace = ref<HTMLElement>()
@@ -59,7 +71,7 @@ let opener: HTMLElement | null = null
 watch(mode, active => {
   if (active) {
     opener = document.activeElement instanceof HTMLElement ? document.activeElement : null
-    dialog.value?.querySelector<HTMLElement>('input,textarea,button')?.focus()
+    dialog.value?.querySelector<HTMLElement>(destructive.value ? '[data-cancel]' : 'input,textarea,button')?.focus()
   } else {
     create.value.initial_password = ''
     opener?.focus()
@@ -139,6 +151,7 @@ const entryFields = computed(() => {
 const reason = ref('')
 const target = ref<'APPROVED' | 'REJECTED' | 'AVAILABLE' | 'UNAVAILABLE'>('APPROVED')
 const qualificationText = { PENDING:'待审核', APPROVED:'已通过', REJECTED:'已驳回' }
+const qualificationTone = { PENDING:'attention', APPROVED:'active', REJECTED:'danger' }
 const actionText = { APPROVED:'通过资格', REJECTED:'驳回资格', UNAVAILABLE:'暂停接单', AVAILABLE:'恢复接单' }
 const dialogTitle = computed(() => {
   if (mode.value === 'create') return '新增专家'
@@ -147,6 +160,8 @@ const dialogTitle = computed(() => {
   if (mode.value === 'review') return '审核资料变更'
   return actionText[target.value]
 })
+const destructive = computed(() => (mode.value === 'qualification' && target.value === 'REJECTED')
+  || (mode.value === 'status' && target.value === 'UNAVAILABLE'))
 let createKey: string | null = null
 let reviewKey = ''
 const stale = computed(() => selected.value?.pending_change?.base_version !== selected.value?.version)
@@ -376,22 +391,22 @@ onMounted(() => { void load() })
         <button class="primary" type="button" data-action="create-expert" :disabled="loading || !!error" @click="openCreate">新增专家</button>
         </template>
       </header>
+      <p v-if="!handoff && !advanced && filterSummary" class="applied">{{ filterSummary }}</p>
       <form v-if="!handoff" v-show="advanced" class="real-experts__filters" @submit.prevent="applyFilters">
         <label class="discipline">一级学科 / 专业学位<select v-model="filters.discipline_code" data-filter="discipline_code"><option value="">全部</option><option v-for="d in options.disciplines" :key="d.code" :value="d.code">{{ d.code }} {{ d.name }}</option></select></label>
         <label>二级学科<input v-model="filters.secondary_discipline" data-filter="secondary_discipline" placeholder="完整名称" maxlength="64" /></label>
-        <label>省份<select v-model="filters.province_name" data-filter="province_name"><option value="">全部</option><option v-for="p in options.provinces" :key="p">{{ p }}</option></select></label>
-        <label>职称<select v-model="filters.title"><option value="">全部</option><option v-for="t in options.titles" :key="t">{{ t }}</option></select></label>
-        <label class="maintenance">资料核对<select v-model="filters.profile_status" data-filter="profile_status">
-          <option value="pending">变更待审核</option>
-          <option value="">全部</option><option value="missing">资料有缺项</option><option value="unchecked">从未核对</option><option value="stale">满一年未更新</option>
-        </select></label>
-        <label v-for="item in ([['doctoral_supervisor','博导'],['masters_supervisor','硕导']] as const)" :key="item[0]">{{ item[1] }}<select v-model="filters[item[0]]" :data-filter="item[0]"><option value="">全部</option><option value="true">是</option><option value="false">否</option><option value="unknown">未知</option></select></label>
         <label>研究方向<input v-model="filters.research_direction" placeholder="完整标签" maxlength="64" /></label>
         <label>关键词<input v-model="filters.keyword" placeholder="完整标签" maxlength="64" /></label>
+        <label>职称<select v-model="filters.title"><option value="">全部</option><option v-for="t in options.titles" :key="t">{{ t }}</option></select></label>
+        <label>省份<select v-model="filters.province_name" data-filter="province_name"><option value="">全部</option><option v-for="p in options.provinces" :key="p">{{ p }}</option></select></label>
+        <label v-for="item in ([['doctoral_supervisor','博导'],['masters_supervisor','硕导']] as const)" :key="item[0]">{{ item[1] }}<select v-model="filters[item[0]]" :data-filter="item[0]"><option value="">全部</option><option value="true">是</option><option value="false">否</option><option value="unknown">未知</option></select></label>
+        <label class="maintenance">资料核对<select v-model="filters.profile_status" data-filter="profile_status">
+          <option value="">全部</option><option value="pending">变更待审核</option><option value="missing">资料有缺项</option><option value="unchecked">从未核对</option><option value="stale">满一年未更新</option>
+        </select></label>
         <div class="work-actions"><button type="button" :disabled="loading" @click="resetFilters">重置</button>
-          <button type="submit" data-action="filter-experts" :disabled="loading">应用筛选</button></div>
+          <button type="submit" class="primary" data-action="filter-experts" :disabled="loading">应用筛选</button></div>
       </form>
-      <div v-if="notice && !(notice.conflict && error)" class="expert-notice" :role="notice.conflict ? 'alert' : 'status'">
+      <div v-if="notice && !(notice.conflict && error)" class="expert-notice work-note" :class="notice.conflict ? 'warning' : 'success'" :role="notice.conflict ? 'alert' : 'status'">
         <span>{{ notice.text }}</span>
         <template v-if="notice.id && !loading && !error">
           <button v-if="inResults" type="button" @click="locateExpert">查看专家</button>
@@ -402,7 +417,7 @@ onMounted(() => { void load() })
           <template v-else>当前名单中未找到该专家 <button type="button" @click="load">重新加载</button></template>
         </template>
       </div>
-      <div v-if="error && !mode" role="alert" class="expert-notice">
+      <div v-if="error && !mode" role="alert" class="expert-notice work-note danger">
         <span v-if="notice">{{ notice.conflict ? notice.text : '专家名单刷新失败，无需重复提交。' }}</span>
         {{ error }} <button type="button" @click="load">重新加载</button>
       </div>
@@ -425,8 +440,8 @@ onMounted(() => { void load() })
               <small v-if="missingFields(row).length">缺 {{ missingFields(row).length }} 项</small>
               </template>
             </div>
-            <span class="work-badge" :class="{active:row.qualification_status==='APPROVED'}">{{qualificationText[row.qualification_status]}}</span>
-            <div data-label="服务">{{row.service_status==='AVAILABLE' ? '开放接单' : '暂停接单'}}
+            <span class="work-badge" :class="qualificationTone[row.qualification_status]">{{qualificationText[row.qualification_status]}}</span>
+            <div data-label="服务"><span :class="{paused:row.service_status!=='AVAILABLE'}">{{row.service_status==='AVAILABLE' ? '开放接单' : '暂停接单'}}</span>
               <small v-if="!canDispatch(row)" class="blocked">不可派单{{row.account_status!=='ACTIVE' ? ' · 账号：'+(row.account_status==='DISABLED'?'停用':'不可用') : ''}}</small>
             </div>
             <div class="work-actions">
@@ -436,27 +451,27 @@ onMounted(() => { void load() })
             </div>
           </div>
           <div v-if="expanded===row.id" class="expert-detail">
-            <div>
-              <p>
-                <template v-if="row.province_name">{{ row.province_name }} · </template>
+            <dl>
+              <div v-if="row.province_name"><dt>省份</dt><dd>{{ row.province_name }}</dd></div>
+              <div><dt>导师资格</dt><dd>
                 博导：{{ tri(row.doctoral_supervisor) }} · 硕导：{{ tri(row.masters_supervisor) }}
                 <small>（平台人工维护）</small>
-              </p>
-              <p v-for="d in row.secondary_disciplines" :key="d.discipline_code + d.name">二级学科　{{ disciplineName(d.discipline_code) }} / {{ d.name }}</p>
-              <p v-if="row.research_directions?.length">研究方向　{{ row.research_directions.join('、') }}</p>
-              <p v-if="row.keywords?.length">关键词　{{ row.keywords.join('、') }}</p>
-              <p v-if="!row.conflicts.length">未设置学校或导师回避</p>
+              </dd></div>
+              <div v-for="d in row.secondary_disciplines" :key="d.discipline_code + d.name"><dt>二级学科</dt><dd>{{ disciplineName(d.discipline_code) }} / {{ d.name }}</dd></div>
+              <div v-if="row.research_directions?.length"><dt>研究方向</dt><dd>{{ row.research_directions.join('、') }}</dd></div>
+              <div v-if="row.keywords?.length"><dt>关键词</dt><dd>{{ row.keywords.join('、') }}</dd></div>
+            </dl>
+            <dl>
+              <div v-if="!row.conflicts.length"><dt>回避</dt><dd>未设置学校或导师回避</dd></div>
               <template v-else>
-                <p>回避学校　{{ row.conflicts.filter(item => item.kind === 'TENANT_ID').map(item => schoolName(item.value)).join('、') || '无' }}</p>
-                <p>回避导师　{{ row.conflicts.filter(item => item.kind === 'SUPERVISOR_NAME').map(item => item.value).join('、') || '无' }}</p>
+                <div><dt>回避学校</dt><dd>{{ row.conflicts.filter(item => item.kind === 'TENANT_ID').map(item => schoolName(item.value)).join('、') || '无' }}</dd></div>
+                <div><dt>回避导师</dt><dd>{{ row.conflicts.filter(item => item.kind === 'SUPERVISOR_NAME').map(item => item.value).join('、') || '无' }}</dd></div>
               </template>
-            </div>
-            <div>
-              <p>资料来源　{{ row.source_note || (row.source_url ? '' : '未填写') }} <a v-if="row.source_url" :href="row.source_url" target="_blank" rel="noopener noreferrer">查看来源</a></p>
-              <p v-if="row.source_checked_at">最近维护　{{ maintenanceDate.format(new Date(row.source_checked_at)) }}</p>
-              <p v-if="reviewState(row)" class="attention">{{ reviewState(row) === '未核对' ? '尚未记录核对时间' : '距上次维护已满一年，建议核对资料' }}</p>
-              <p v-if="missingFields(row).length" data-missing-profile>待补充　{{ missingFields(row).join('、') }}</p>
-            </div>
+              <div><dt>资料来源</dt><dd>{{ row.source_note || (row.source_url ? '' : '未填写') }} <a v-if="row.source_url" :href="row.source_url" target="_blank" rel="noopener noreferrer">查看来源</a></dd></div>
+              <div v-if="row.source_checked_at"><dt>最近维护</dt><dd>{{ maintenanceDate.format(new Date(row.source_checked_at)) }}</dd></div>
+              <div v-if="reviewState(row)"><dt>资料核对</dt><dd>{{ reviewState(row) === '未核对' ? '尚未记录核对时间' : '距上次维护已满一年，建议核对资料' }}</dd></div>
+              <div v-if="missingFields(row).length" data-missing-profile><dt>待补充</dt><dd>{{ missingFields(row).join('、') }}</dd></div>
+            </dl>
             <div class="work-actions">
               <button type="button" @click="open(row, 'edit')">编辑资料</button>
               <button type="button" @click="open(row, 'conflicts')">编辑回避</button>
@@ -473,7 +488,7 @@ onMounted(() => { void load() })
       <Transition name="expert"><div v-if="mode" class="real-experts__backdrop" @click.self="close">
         <section ref="dialog" @keydown.esc="close" role="dialog" aria-modal="true" aria-labelledby="expert-title" :aria-describedby="selected ? 'expert-subject' : undefined" class="real-experts__dialog">
           <h2 id="expert-title">{{ dialogTitle }}</h2>
-          <p v-if="selected" id="expert-subject" class="subject">{{selected.display_name}} · {{selected.username}}<template v-if="selected.unit"> · {{selected.unit}}</template></p>
+          <p v-if="selected" id="expert-subject" class="subject"><strong>{{selected.display_name}}</strong> · {{selected.username}}<template v-if="selected.unit"> · {{selected.unit}}</template></p>
           <template v-if="mode === 'create'">
             <label>登录名<input v-model="create.username" data-field="username" @input="createKey = null" /></label>
             <label>姓名<input v-model="create.display_name" data-field="display_name" @input="createKey = null" /></label>
@@ -531,7 +546,7 @@ onMounted(() => { void load() })
             <label class="confirm-profile"><input v-model="confirmProfile" type="checkbox" data-field="confirm_profile" />已核对资料，即使内容不变也更新维护时间</label>
           </template>
           <template v-if="mode === 'review' && selected?.pending_change">
-            <p v-if="stale" role="alert">提交后资料已变更，请退回申请，让专家按最新资料重新核对。</p>
+            <p v-if="stale" class="work-note warning" role="alert">提交后资料已变更，请退回申请，让专家按最新资料重新核对。</p>
             <ProfileComparison :current="selected" :proposed="selected.pending_change.proposed" :disciplines="options.disciplines" />
             <label>审核意见（必填，专家可见）<textarea v-model="reason" required maxlength="500"
               :disabled="busy" @input="reviewKey = ''" /></label>
@@ -542,13 +557,13 @@ onMounted(() => { void load() })
             <p v-else>变更只影响新派单，已分配的任务不变。</p>
             <label>理由（必填）<textarea v-model="reason" required data-field="reason" /></label>
           </template>
-          <p v-if="error" role="alert">{{ error }}</p>
-          <footer><button type="button" :disabled="busy" @click="close">取消</button>
+          <p v-if="error" class="work-note danger" role="alert">{{ error }}</p>
+          <footer><button type="button" data-cancel :disabled="busy" @click="close">取消</button>
             <template v-if="mode === 'review'">
-              <button type="button" :disabled="busy" data-review-return @click="decide('REJECTED')">退回修改</button>
-              <button type="button" :disabled="busy || stale" data-review-approve @click="decide('APPROVED')">通过并生效</button>
+              <button type="button" class="caution" :disabled="busy" data-review-return @click="decide('REJECTED')">退回修改</button>
+              <button type="button" class="confirm" :disabled="busy || stale" data-review-approve @click="decide('APPROVED')">通过并生效</button>
             </template>
-            <button v-else type="button" :disabled="busy" :data-action="mode === 'status' ? 'save-status' : 'save-expert'" @click="save">{{ busy ? '保存中…' : mode === 'status' || mode === 'qualification' ? '确认' + dialogTitle : '确认保存' }}</button></footer>
+            <button v-else type="button" :class="destructive ? 'danger' : 'confirm'" :disabled="busy" :data-action="mode === 'status' ? 'save-status' : 'save-expert'" @click="save">{{ busy ? '保存中…' : mode === 'status' || mode === 'qualification' ? '确认' + dialogTitle : '确认保存' }}</button></footer>
         </section>
       </div></Transition>
     </template>
@@ -556,67 +571,109 @@ onMounted(() => { void load() })
 </template>
 
 <style scoped>
-.real-experts {display:grid;grid-template-columns:minmax(0,1fr);gap:1rem;--columns:1.25fr 1.25fr 1.45fr .88fr .75fr 1fr 9rem;color:#344960;font-size:.9rem}
-.work-filters button,.expert-detail a,.expert-notice button {color:var(--color-primary);cursor:pointer}
-.expert-notice {display:flex;align-items:center;flex-wrap:wrap;gap:.35rem .85rem;overflow-wrap:anywhere}
-.expert-notice button {font-weight:600}
-.work-tools .work-filters button {border:none;padding:0;background:transparent}
-.work-tools .work-filters {gap:.6rem}
-@media (min-width:1241px){
-  .work-tools .work-filters {flex:1;justify-content:flex-end;white-space:nowrap}
-  .work-filters > * {flex-shrink:0}
+.real-experts { display:grid; grid-template-columns:minmax(0,1fr); gap:1rem; --columns:1.25fr 1.25fr 1.45fr .88fr .75fr 1fr 9rem; color:var(--color-text-body); font-size:.875rem; font-variant-numeric:tabular-nums; }
+
+/* 工具栏与筛选 */
+.work-tools .work-filters button { height:auto; min-height:2rem; padding:0; border:0; background:none; color:var(--color-primary); font-weight:550; cursor:pointer; }
+.work-tools .work-filters button:enabled:hover { text-decoration:underline; text-underline-offset:.25em; }
+.work-filters span { color:var(--color-text-secondary); }
+@media(min-width:1241px) {
+  .work-tools .work-filters { flex:1; justify-content:flex-end; white-space:nowrap; }
+  .work-filters > * { flex-shrink:0; }
 }
-.work-filters span {color:#52677f}
-@media (max-width:1240px){.work-tools .work-filters {order:1;flex-basis:100%}.work-filters span{margin-left:auto}}
-@media (max-width:640px){.work-tools .work-filters input[type=search] {order:0}.work-tools .work-filters {gap:.45rem}}
-.real-experts__list {background:white;border:1px solid #dce4ee;border-radius:.5rem;overflow:hidden}
-.expert-detail {padding:.8rem 1rem;background:#f8fbff;line-height:1.8;font-size:.86rem;overflow-wrap:anywhere;border-bottom:1px solid #dce4ee}
-.expert-detail .work-actions {grid-column:1/-1;justify-content:flex-start;margin-top:.5rem}
-.expert-detail small {font-size:.8rem;color:var(--color-text-secondary)}
-.expert-detail .attention {color:#87451d}
-@media (min-width:901px) {
-  .expert-detail {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));column-gap:1.5rem}
+@media(max-width:1240px) {
+  .work-tools .work-filters { order:1; flex-basis:100%; }
+  .work-filters span { margin-left:auto; }
 }
-.work-row .blocked,[role=alert] {color:#993e21}
-.review-link {color:var(--color-primary);cursor:pointer;font-weight:600;text-decoration:underline;text-underline-offset:.2em}
-.real-experts__dialog footer button:disabled {opacity:.5}
-.real-experts__dialog h2 {font-size:1.2rem;font-weight:600}
-.real-experts__dialog .subject {color:var(--color-primary);margin:.5rem 0;overflow-wrap:anywhere}
-.real-experts__dialog footer button {border:1px solid #cfd9e5;border-radius:.4rem;padding:.45rem .85rem}
-.real-experts__dialog footer button:last-child {color:white;background:var(--color-primary)}
-@media(max-width:900px){.work-row {padding-inline:.85rem}.work-row small{display:inline;margin-left:.5rem}}
-.real-experts__backdrop { position: fixed; inset: 0; background: #0008; display: grid; grid-template-columns:minmax(0,1fr); place-items: center; z-index: 100; padding: 20px; }
-.real-experts__dialog { background: white; color: #162725; width: min(100%, 560px); max-height: min(90dvh,calc(100dvh - 40px)); overflow: auto; border-radius: 12px; padding: 24px; }
-.real-experts__dialog label { display: grid; gap: 4px; margin: 12px 0; }
-.real-experts__dialog input, .real-experts__dialog select, .real-experts__dialog textarea { width: 100%; min-height: 38px; border:1px solid #cfd9e5;border-radius:.4rem;padding:.45rem;box-sizing: border-box; }
-.profile-fields {display:flex;gap:.8rem}
-.profile-fields label {flex:1;min-width:0}
-.profile-fields select,.secondary-row select,.secondary-row input {min-width:0}
-.primary-disciplines summary {padding:.55rem .75rem;background:var(--color-primary-50);border-radius:.4rem;cursor:pointer;overflow-wrap:anywhere}
-.primary-disciplines summary span {display:inline-block;margin-left:.5rem;color:var(--color-primary)}
-.secondary .work-actions {justify-content:space-between}
-fieldset.secondary {min-width:0;margin:.75rem 0}
-.entry-row {display:grid;grid-template-columns:minmax(0,1fr) auto;gap:.5rem;margin-top:.5rem}
-.secondary-row {display:grid;grid-template-columns:1fr 1fr auto;gap:.5rem;margin-bottom:.5rem}
-.secondary button {color:var(--color-primary);cursor:pointer}
-.secondary button:disabled {color:var(--color-text-secondary);cursor:default}
-.real-experts__dialog .confirm-profile {display:flex;align-items:center;gap:.5rem}
-.confirm-profile input[type=checkbox] {width:1rem;min-height:1rem;flex-shrink:0;accent-color:var(--color-primary)}
-.real-experts__dialog footer { display: flex; justify-content: flex-end; gap: 12px; }
-.real-experts__filters {display:grid;grid-template-columns:repeat(5,minmax(0,1fr));align-items:end;gap:.85rem;padding:1rem;background:white;border:1px solid #dce4ee;border-radius:.5rem}
-.real-experts__filters label {display:grid;gap:.35rem;min-width:0}
-.real-experts__filters input,.real-experts__filters select {min-width:0;min-height:2.4rem;padding:.45rem;width:100%;border:1px solid #cfd9e5;border-radius:.4rem}
-@media (max-width:900px) {
-  .real-experts__filters {grid-template-columns:repeat(2,minmax(0,1fr));gap:.6rem;padding:.75rem}
-  .real-experts__filters .discipline {grid-column:1/-1}
-  .real-experts__filters .work-actions {grid-column:1/-1;justify-content:flex-end}
+.applied { color:var(--color-primary-active); font-size:.8125rem; line-height:1.6; overflow-wrap:anywhere; }
+.real-experts__filters { display:grid; grid-template-columns:repeat(5,minmax(0,1fr)); align-items:end; gap:.75rem 1rem; padding:1rem; border:1px solid var(--color-border); border-radius:var(--radius-md); background:var(--color-bg); }
+.real-experts__filters label { display:grid; gap:.375rem; min-width:0; color:var(--color-text-secondary); font-size:.8125rem; }
+.real-experts__filters :is(input,select) { width:100%; min-width:0; height:var(--control-height); padding:0 .75rem; border:1px solid var(--color-border-strong); border-radius:var(--radius-sm); background:var(--color-bg); color:var(--color-text-body); font-size:.875rem; transition:border-color var(--duration-fast); }
+.real-experts__filters :is(input,select):hover { border-color:var(--color-border-hover); }
+.real-experts__filters :is(input,select):focus-visible { border-color:var(--color-focus); outline-offset:0; }
+.real-experts__filters input::placeholder { color:var(--color-text-tertiary); opacity:1; }
+.real-experts__filters .work-actions button { min-height:var(--control-height); }
+
+/* 操作回执 */
+.expert-notice { display:flex; align-items:center; flex-wrap:wrap; gap:.25rem .75rem; }
+.expert-notice button { margin-left:0; }
+
+/* 名单。资格用状态标签，接单与资料核对只用文字，避免混为一种状态 */
+.real-experts__list { overflow:hidden; border:1px solid var(--color-border); border-radius:var(--radius-md); background:var(--color-bg); }
+.real-experts__list article:last-child > :last-child { border-bottom:0; }
+.review-link { color:var(--color-primary); font-weight:550; text-align:left; text-decoration:underline; text-underline-offset:.2em; cursor:pointer; }
+.review-link:hover { color:var(--color-primary-active); }
+.paused { color:var(--color-text-secondary); }
+.work-row small.blocked { color:var(--color-warning); }
+.expert-detail { padding:.875rem 1rem; border-bottom:1px solid var(--color-border); background:var(--color-surface-header); line-height:1.65; overflow-wrap:anywhere; }
+.expert-detail dl { display:grid; align-content:start; gap:.375rem; min-width:0; }
+.expert-detail dl > div { display:grid; grid-template-columns:4.5rem minmax(0,1fr); gap:.75rem; }
+.expert-detail :is(dt,small) { color:var(--color-text-secondary); font-size:.8125rem; }
+.expert-detail dt { line-height:1.75; }
+.expert-detail a { color:var(--color-primary); text-decoration:underline; text-underline-offset:.2em; }
+.expert-detail .work-actions { grid-column:1/-1; justify-content:flex-start; margin-top:.75rem; padding-top:.5rem; border-top:1px solid var(--color-border); }
+@media(min-width:901px) {
+  .expert-detail { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); column-gap:2rem; }
 }
-@media (max-width:520px) {
-  .real-experts__dialog {padding:1rem}
-  .secondary-row {grid-template-columns:1fr auto}
-  .secondary-row select {grid-column:1/-1}
+
+/* 弹窗 */
+.real-experts__backdrop { position:fixed; z-index:100; inset:0; display:grid; grid-template-columns:minmax(0,1fr); place-items:center; padding:1rem; background:var(--color-overlay); }
+.real-experts__dialog { width:min(100%,36rem); max-height:90dvh; overflow:auto; padding:1.25rem 1.5rem; border:1px solid var(--color-border); border-radius:var(--radius-md); background:var(--color-bg); box-shadow:var(--shadow-lg); color:var(--color-text-body); font-size:.875rem; line-height:1.6; font-variant-numeric:tabular-nums; }
+.real-experts__dialog h2 { color:var(--color-text-strong); font-size:1.125rem; font-weight:600; }
+.real-experts__dialog .subject { margin:.25rem 0 .875rem; color:var(--color-text-secondary); overflow-wrap:anywhere; }
+.subject strong { color:var(--color-text-strong); font-weight:600; }
+.real-experts__dialog label { display:grid; gap:.375rem; margin:.75rem 0; color:var(--color-text-primary); font-size:.8125rem; font-weight:550; }
+.real-experts__dialog :is(label > input,label > select,label > textarea,.entry-row input,.secondary-row select,.secondary-row input) { box-sizing:border-box; width:100%; min-width:0; min-height:var(--control-height); padding:.375rem .75rem; border:1px solid var(--color-border-strong); border-radius:var(--radius-sm); background:var(--color-bg); color:var(--color-text-primary); font-size:.875rem; font-weight:400; transition:border-color var(--duration-fast); }
+.real-experts__dialog :is(input,select,textarea):enabled:hover { border-color:var(--color-border-hover); }
+.real-experts__dialog :is(input,select,textarea):focus-visible { border-color:var(--color-focus); outline-offset:0; }
+.real-experts__dialog :is(input,textarea)::placeholder { color:var(--color-text-tertiary); opacity:1; }
+.real-experts__dialog label > textarea { min-height:5.5rem; line-height:1.7; resize:vertical; }
+.real-experts__dialog .work-note { margin:.75rem 0; }
+.profile-fields { display:flex; gap:.75rem; }
+.profile-fields label { flex:1; min-width:0; }
+.primary-disciplines { margin:.75rem 0; }
+.primary-disciplines summary { padding:.5rem .75rem; border:1px solid var(--color-border); border-radius:var(--radius-sm); background:var(--color-surface-header); cursor:pointer; overflow-wrap:anywhere; }
+.primary-disciplines[open] summary { margin-bottom:.5rem; }
+.primary-disciplines summary span { display:inline-block; margin-left:.5rem; color:var(--color-primary); }
+.secondary { min-width:0; margin:.875rem 0; }
+.secondary .work-actions { justify-content:space-between; color:var(--color-text-primary); font-weight:550; }
+.entry-row { display:grid; grid-template-columns:minmax(0,1fr) auto; gap:.5rem; margin-top:.5rem; }
+.secondary-row { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr) auto; gap:.5rem; margin-top:.5rem; }
+.secondary button { padding-inline:.25rem; color:var(--color-primary); font-weight:550; cursor:pointer; }
+.secondary button:enabled:hover { text-decoration:underline; text-underline-offset:.25em; }
+.secondary button:disabled { color:var(--color-text-disabled); cursor:default; }
+.real-experts__dialog .confirm-profile { display:flex; align-items:center; gap:.5rem; font-weight:400; cursor:pointer; }
+.real-experts__dialog .confirm-profile input { flex:none; width:1rem; min-height:1rem; padding:0; accent-color:var(--color-primary); }
+.real-experts__dialog footer { display:flex; flex-wrap:wrap; justify-content:flex-end; gap:.625rem; margin-top:1.25rem; }
+.real-experts__dialog footer button { min-height:var(--control-height); padding:0 1rem; border:1px solid var(--color-border-strong); border-radius:var(--radius-sm); background:var(--color-bg); color:var(--color-text-body); font-weight:550; cursor:pointer; transition:background-color var(--duration-fast),border-color var(--duration-fast); }
+.real-experts__dialog footer button:enabled:hover { border-color:var(--color-border-hover); background:var(--color-surface-hover); }
+.real-experts__dialog footer button.caution { border-color:var(--color-status-warning-border); color:var(--color-status-warning-fg); }
+.real-experts__dialog footer button.caution:enabled:hover { background:var(--color-status-warning-bg); }
+.real-experts__dialog footer button.confirm { border-color:var(--color-primary); background:var(--color-primary); color:var(--color-text-inverse); }
+.real-experts__dialog footer button.confirm:enabled:hover { border-color:var(--color-primary-hover); background:var(--color-primary-hover); }
+.real-experts__dialog footer button.danger { border-color:var(--color-danger); background:var(--color-danger); color:var(--color-text-inverse); }
+.real-experts__dialog footer button.danger:enabled:hover { border-color:var(--color-danger-hover); background:var(--color-danger-hover); }
+.real-experts__dialog footer button:disabled { opacity:.55; cursor:default; }
+
+@media(max-width:900px) {
+  .expert-detail dl + dl { margin-top:.375rem; }
+  .real-experts__list .work-row { padding-inline:.875rem; }
+  .work-row small { display:inline; margin-left:.5rem; }
+  .real-experts__filters { grid-template-columns:repeat(2,minmax(0,1fr)); gap:.625rem .75rem; padding:.875rem; }
+  .real-experts__filters .discipline,.real-experts__filters .work-actions { grid-column:1/-1; }
+  .real-experts__filters .work-actions { justify-content:flex-end; }
 }
-.expert-enter-active, .expert-leave-active, .expert-move { transition: opacity .2s, transform .2s; }
-.expert-enter-from, .expert-leave-to { opacity: 0; transform: translateY(8px); }
-@media (prefers-reduced-motion: reduce) { .expert-enter-active, .expert-leave-active, .expert-move, .real-experts button { transition: none; } }
+@media(max-width:640px) {
+  .work-tools .work-filters { gap:.45rem; }
+  .work-tools .work-filters input[type=search] { order:0; }
+  .work-tools .work-filters button,.review-link { min-height:2.5rem; }
+  .real-experts__dialog { padding:1rem; }
+  .real-experts__dialog :is(label > input,label > select,label > textarea,.entry-row input,.secondary-row select,.secondary-row input) { min-height:var(--control-height-touch); font-size:1rem; }
+  .real-experts__dialog .confirm-profile input { min-height:1rem; }
+  .real-experts__dialog footer button { flex:1 0 auto; min-height:2.5rem; padding-inline:.625rem; }
+  .secondary-row { grid-template-columns:minmax(0,1fr) auto; }
+  .secondary-row select { grid-column:1/-1; }
+}
+.expert-enter-active,.expert-leave-active { transition:opacity var(--duration-base) var(--ease-standard); }
+.expert-enter-from,.expert-leave-to { opacity:0; }
 </style>

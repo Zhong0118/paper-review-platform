@@ -77,6 +77,16 @@
   --color-status-processing-bg: #f2eff8;
   --color-status-processing-border: #d5cee5;
 
+  /* 图表与地图：同一蓝色由浅到深表示数量或流程先后。idle 未开始，map-empty 未展示 */
+  --color-data-track: #e4ecf5;
+  --color-data-idle: #a9b6c4;
+  --color-data-low: #8fb3d9;
+  --color-data-mid: #4f86bf;
+  --color-data-high: #1b4f8a;
+  --color-map-empty: #eef1f5;
+  --color-map-edge: #a8b8ca;
+  --color-map-point: #0f2f54;
+
   /* 既有业务别名，保留给已引用的页面 */
   --color-billing-frozen: #a35d12;
   --color-billing-frozen-soft: #fff4e7;

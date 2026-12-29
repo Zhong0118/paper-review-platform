@@ -93,14 +93,14 @@ onMounted(loadRange)
       <span>至</span>
       <input v-model="end" type="date" max="9999-12-30" aria-label="送出止日">
     </div>
-    <button type="submit" class="primary" :disabled="(pending && !changed) || (applied === null && !start && !end)">
+    <button type="submit" :class="{ primary: changed }" :disabled="(pending && !changed) || (applied === null && !start && !end)">
       <Refresh v-if="!changed" aria-hidden="true" />{{ changed ? '查询' : '刷新' }}
     </button>
     <button type="reset">重置</button>
   </form>
-  <p v-if="invalid" role="alert" class="notice">{{ invalid }}</p>
-  <p v-else-if="missingDate" role="status" class="notice">请补齐送出{{ start ? '止日' : '起日' }}，或清空日期查看全部</p>
-  <p v-else-if="changed" role="status" class="notice">日期尚未查询<template v-if="applied !== null">，当前范围为{{ scope }}</template></p>
+  <p v-if="invalid" role="alert" class="notice work-note danger">{{ invalid }}</p>
+  <p v-else-if="missingDate" role="status" class="notice work-note warning">请补齐送出{{ start ? '止日' : '起日' }}，或清空日期查看全部</p>
+  <p v-else-if="changed" role="status" class="notice work-note">日期尚未查询<template v-if="applied !== null">，当前范围为{{ scope }}</template></p>
   <p v-if="pending" role="status" class="work-empty">正在汇总数据…</p>
   <p v-else-if="failed" role="alert" class="work-empty">
     {{ title }}加载失败 <button type="button" @click="emit('query', applied)">重新加载</button>
@@ -116,30 +116,33 @@ onMounted(loadRange)
 </template>
 
 <style scoped>
-.notice { margin-top:.8rem; font-size:.82rem; color:var(--color-billing-frozen); }
-[role=alert] { color:var(--color-danger); }
-.metadata { display:flex; flex-wrap:wrap; align-items:center; gap:.5rem 1rem; margin:.7rem 0; font-size:.82rem; color:var(--color-blind-rail); }
+.notice { margin-top:.75rem; }
+.work-empty[role=alert] { color:var(--color-danger); }
+.metadata { display:flex; flex-wrap:wrap; align-items:center; gap:.5rem 1rem; margin:.7rem 0; font-size:.8125rem; color:var(--color-text-secondary); font-variant-numeric:tabular-nums; }
 .metadata > span { margin-right:auto; }
 .actions { display:flex; align-items:center; flex-wrap:wrap; gap:.65rem; }
-.actions :slotted(:is(button,a)) { display:inline-flex; gap:.4rem; align-items:center; padding:.32rem .65rem; background:var(--color-bg); border:1px solid var(--color-border); color:var(--color-primary); border-radius:var(--radius-sm); font-weight:500; cursor:pointer; }
-.actions :slotted(:enabled:hover), .actions :slotted(a:hover) { background:var(--color-primary-soft); border-color:var(--color-primary); }
+.actions :slotted(:is(button,a)) { display:inline-flex; gap:.4rem; align-items:center; min-height:2rem; padding:0 .75rem; background:var(--color-bg); border:1px solid var(--color-border-strong); color:var(--color-primary); border-radius:var(--radius-sm); font-weight:550; cursor:pointer; transition:background-color var(--duration-fast),border-color var(--duration-fast); }
+.actions :slotted(:enabled:hover), .actions :slotted(a:hover) { background:var(--color-surface-hover); border-color:var(--color-border-hover); }
 .actions :slotted(:disabled) { opacity:.55; cursor:not-allowed; }
 .actions :deep(svg) { width:1rem; height:1rem; }
-.definition { flex:1 0 100%; }
-.metadata :slotted(p) { margin-top:.25rem; line-height:1.7; }
+.definition { flex:1 0 100%; padding:.75rem 1rem; border:1px solid var(--color-border); border-radius:var(--radius-sm); background:var(--color-surface-header); }
+.metadata :slotted(p) { max-width:60rem; line-height:1.7; }
+.metadata :slotted(p + p) { margin-top:.375rem; }
 .toggle, .work-empty button { color:var(--color-primary); cursor:pointer; }
-.toggle { display:flex; align-items:center; }
-.toggle svg { width:1em; }
+.toggle { display:flex; align-items:center; min-height:2rem; font-weight:550; }
+.toggle:hover { color:var(--color-primary-active); }
+.toggle svg { width:1em; transition:transform var(--duration-fast) var(--ease-standard); }
 .toggle[aria-expanded=true] svg { transform:rotate(90deg); }
 .work-empty button { margin-left:.6rem; }
 .batch-label { position:absolute; clip-path:inset(50%); width:1px; height:1px; overflow:hidden; }
 .work-tools select { width:clamp(12rem,19vw,18rem); text-overflow:ellipsis; }
 .period, .work-tools button { display:flex; align-items:center; gap:.5rem; }
-.period input { background:white; min-width:0; width:9rem; height:2.35rem; padding:0 .55rem; border-radius:.4rem; border:1px solid #cfd9e5; }
-.work-tools button.primary { min-width:5rem; }
+.period input { background:var(--color-bg); min-width:0; width:9rem; height:var(--control-height); padding:0 .55rem; border-radius:var(--radius-sm); border:1px solid var(--color-border-strong); color:var(--color-text-body); font-variant-numeric:tabular-nums; transition:border-color var(--duration-fast); }
+.period input:hover { border-color:var(--color-border-hover); }
+.period input:focus-visible { border-color:var(--color-focus); outline-offset:0; }
+.work-tools button[type=submit] { min-width:5rem; }
 .work-tools svg { width:1rem; }
 .work-tools button { justify-content:center; }
-.work-tools .primary:enabled:hover { background:var(--color-primary-hover); }
 @media(max-width:1160px) {
   .with-batch { display:grid; grid-template-columns:1fr auto auto; }
   .work-tools select { grid-column:2/-1; width:min(48vw,18rem); justify-self:end; }
@@ -148,12 +151,12 @@ onMounted(loadRange)
 @media(max-width:760px) {
   .work-tools { display:grid; grid-template-columns:auto minmax(0,1fr) auto auto; }
   .work-tools h1 { grid-column:1/3; }
-  .work-tools .primary { grid-column:3; grid-row:1; }
+  .work-tools button[type=submit] { grid-column:3; grid-row:1; }
   .work-tools button[type=reset] { grid-column:4; grid-row:1; }
   .batch-label { position:static; clip-path:none; width:auto; height:auto; }
   .work-tools select { grid-column:2/-1; width:100%; }
   .period { grid-column:1/-1; gap:.35rem; }
-  .period input { padding-inline:.25rem; font-size:.82rem; }
+  .period input { padding-inline:.25rem; font-size:.8125rem; }
 }
 @media(max-width:365px) {
   .period { display:grid; grid-template-columns:1fr auto 1fr; }
@@ -161,6 +164,7 @@ onMounted(loadRange)
   .period span:first-child { grid-column:1/-1; }
 }
 @media(max-width:650px) {
-  .metadata { font-size:.76rem; }
+  .metadata { font-size:.75rem; }
+  .metadata :slotted(:is(button,a)), .toggle { min-height:2.5rem; }
 }
 </style>

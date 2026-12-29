@@ -385,8 +385,8 @@ function draftAction(payload: ReviewScoreDraft, submit: boolean, ack?: CheckAck)
       </label>
       <div v-if="selected" class="record">
         <template v-if="mode==='platform'">
-          <h2>{{ labels[selected.status] }} · 任务 {{selected.task_id.slice(0,8)}} · 申请 {{selected.id.slice(0,8)}}</h2>
-          <details><summary>申请信息 · 版本 {{selected.version}}</summary><p>任务号 {{selected.task_id}}</p><p>申请号 {{selected.id}}</p></details>
+          <h2><span class="work-badge" :class="tone(selected.status)">{{ labels[selected.status] }}</span> 任务 <code>{{selected.task_id.slice(0,8)}}</code> · 申请 <code>{{selected.id.slice(0,8)}}</code></h2>
+          <details><summary>申请信息 · 版本 {{selected.version}}</summary><p>任务号 <code>{{selected.task_id}}</code></p><p>申请号 <code>{{selected.id}}</code></p></details>
           <p v-for="(note,index) in selected.notes" :key="index"><strong>{{noteLabels[note.kind] || '意见'}}</strong>　{{note.reason}}</p>
         </template>
         <template v-else>
@@ -464,7 +464,7 @@ function draftAction(payload: ReviewScoreDraft, submit: boolean, ack?: CheckAck)
     <section @keydown.esc.stop="cancelConfirmation" v-if="confirmation" class="confirmation" aria-label="操作确认">
       <p v-if="mode === 'school' && paperTitle" class="paper-name">{{ paperTitle }} <small>{{ thesisId?.slice(0, 8) }} · {{ beforeLabel }}</small></p>
       <p v-if="confirmation.action==='decide' && selected">
-        任务 {{selected.task_id}} · 申请 {{selected.id.slice(0,8)}} · 版本 {{selected.version}}<br>
+        任务 <code>{{selected.task_id}}</code> · 申请 <code>{{selected.id.slice(0,8)}}</code> · 版本 {{selected.version}}<br>
         {{confirmation.decision==='APPROVE' ? '批准后，专家可提交更正，学校确认后才生效。不会恢复论文阅读权限。' : '驳回后，本次申请结束，原结果保持有效。'}}
       </p>
       <p v-else-if="confirmation.action==='activate' && selected">
@@ -529,6 +529,8 @@ function draftAction(payload: ReviewScoreDraft, submit: boolean, ack?: CheckAck)
 .confirmation button:first-of-type:enabled:hover { border-color:var(--color-primary-hover); background:var(--color-primary-hover); }
 .confirmation button.destructive:first-of-type { border-color:var(--color-danger); background:var(--color-danger); }
 .confirmation button.destructive:first-of-type:enabled:hover { border-color:var(--color-danger-hover); background:var(--color-danger-hover); }
+
+code { font-family:var(--font-data); font-size:.9375em; }
 
 /* 平台审批：整页列表 */
 .approvals { --columns:.75fr 2fr 1.2fr 1.05fr 4.5rem; padding:0; border:0; background:none; color:var(--color-text-body); font-size:.875rem; }

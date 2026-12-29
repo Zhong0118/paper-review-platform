@@ -65,5 +65,6 @@ function query(period?: StatisticsPeriod | null) {
 </template>
 
 <style scoped>
-.work-empty button { margin-left:.5rem; color:var(--color-primary); cursor:pointer; }
+.work-empty button { margin-left:.5rem; color:var(--color-primary); font-weight:550; cursor:pointer; }
+.work-empty button:hover { text-decoration:underline; text-underline-offset:.25em; }
 </style>

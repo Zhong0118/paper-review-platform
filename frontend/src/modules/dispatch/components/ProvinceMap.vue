@@ -34,8 +34,8 @@ const dots = computed(() => {
 const focused = computed(() => dots.value.find(dot => dot.item === school.value))
 
 function shade(count = 0) {
-  if (!count) return 'var(--blank)'
-  return `color-mix(in srgb, var(--color-primary) ${Math.round(32 + 68 * count / peak.value)}%, var(--color-primary-soft))`
+  if (!count) return 'var(--color-map-empty)'
+  return `color-mix(in srgb, var(--color-data-high) ${Math.round(100 * count / peak.value)}%, var(--color-data-low))`
 }
 
 const width = 1080, height = 844
@@ -130,14 +130,14 @@ function step(direction: number) {
           <g :id="layer">
             <path v-for="p in paths" :key="p.name" :data-province="p.name" :d="p.path"
               :class="{ available: counts.has(p.name) }" :fill="shade(counts.get(p.name))"
-              transform="scale(.1)" stroke="var(--edge)" stroke-width="1" vector-effect="non-scaling-stroke">
+              transform="scale(.1)" stroke="var(--color-map-edge)" stroke-width="1" vector-effect="non-scaling-stroke">
               <title v-if="p.name">{{ p.name }} · {{ counts.has(p.name) ? counts.get(p.name) + unit : '未展示' }}</title>
             </path>
           </g>
           <path v-if="active" :d="active.path" transform="scale(.1)" class="region-outline" vector-effect="non-scaling-stroke" />
           <g v-for="p in paths" :key="p.name" :data-province="p.name"
             :class="{ available: counts.has(p.name), selected: p === active }">
-            <path v-if="p.line" :d="p.line" fill="none" stroke="var(--color-blind-rail)" stroke-width="1" vector-effect="non-scaling-stroke" />
+            <path v-if="p.line" :d="p.line" fill="none" stroke="var(--color-text-secondary)" stroke-width="1" vector-effect="non-scaling-stroke" />
             <text :x="p.x" :y="p.y" dy=".35em" text-anchor="middle">{{ p.label }}</text>
           </g>
           <g v-if="zoom > 1">
@@ -154,7 +154,7 @@ function step(direction: number) {
           </g>
         </g>
         <g v-if="zoom === 1" pointer-events="none" aria-hidden="true">
-          <rect x="935" y="617" width="134" height="218" stroke="var(--edge)" fill="none" />
+          <rect x="935" y="617" width="134" height="218" stroke="var(--color-map-edge)" fill="none" />
           <svg x="935" y="617" width="134" height="218" viewBox="601 636 315 517" overflow="hidden">
             <use :href="'#' + layer" />
           </svg>
@@ -181,39 +181,40 @@ function step(direction: number) {
 
 <style scoped>
 .map {
-  --blank: var(--color-primary-soft);
-  --edge: color-mix(in srgb, var(--color-primary) 37%, var(--color-bg));
   width:100%; height:100%; position:relative; container-type:inline-size;
   display:grid; grid-template-rows:minmax(0,1fr) auto; gap:.25rem;
-  color:var(--color-blind-rail); font-variant-numeric:tabular-nums;
+  color:var(--color-text-secondary); font-variant-numeric:tabular-nums;
 }
 .plot { width:100%; height:100%; user-select:none; stroke-linejoin:round; }
 .zoomed { touch-action:none; cursor:grab; }
 .zoomed:active { cursor:grabbing; }
 .available { cursor:pointer; }
-path.available:hover { stroke:var(--color-primary-active); stroke-width:2; }
-.region-outline { fill:none; stroke:var(--color-primary-active); stroke-width:2.5; pointer-events:none; }
-text { font-size:24px; fill:var(--color-blind-rail); stroke:var(--color-bg); stroke-width:3px; paint-order:stroke; }
-.available text { font-weight:650; fill:var(--color-primary-active); stroke-width:5px; }
+path.available:hover { stroke:var(--color-map-point); stroke-width:2; }
+.region-outline { fill:none; stroke:var(--color-map-point); stroke-width:2.5; pointer-events:none; }
+text { font-size:24px; fill:var(--color-text-secondary); stroke:var(--color-bg); stroke-width:3px; paint-order:stroke; }
+.available text { font-weight:600; fill:var(--color-text-strong); stroke-width:5px; }
 .selected text { text-decoration:underline; }
 .zoomed text { font-size:calc(34px / var(--zoom)); stroke-width:calc(5px / var(--zoom)); }
-.dot { fill:var(--color-primary-active); stroke:var(--color-bg); stroke-width:4; }
-.halo { fill:var(--color-primary-soft); fill-opacity:.45; stroke:var(--color-primary-active); stroke-width:3; }
+/* 未选为空心点，选中为实心点加光环，不只靠颜色区分 */
+.dot { fill:var(--color-bg); stroke:var(--color-map-point); stroke-width:4; }
+[data-dot]:hover .dot { fill:var(--color-primary-soft); }
+.halo { fill:var(--color-bg); fill-opacity:.55; stroke:var(--color-map-point); stroke-width:3; }
+.halo + .dot { fill:var(--color-map-point); stroke:var(--color-bg); }
 .readout { position:absolute; left:0; top:0; padding:.15rem .5rem; border-radius:var(--radius-sm);
-  color:var(--color-primary-active); background:var(--color-bg); font-size:.9rem; pointer-events:none; }
+  color:var(--color-text-strong); background:var(--color-bg); font-size:.875rem; pointer-events:none; }
 .readout strong { margin:0 .15rem; font-size:1.25rem; }
-.readout span { font-size:.9em; color:var(--color-blind-rail); }
+.readout span { font-size:.9em; color:var(--color-text-secondary); }
 footer, .legend, .controls { display:flex; align-items:center; }
 footer { justify-content:space-between; gap:.5rem; flex-wrap:wrap; }
-.legend { gap:.35rem; font-size:.8rem; }
-.legend i { width:clamp(2rem,10cqw,5rem); height:.7rem; border-radius:.15rem; }
-.legend .blank { width:.75rem; border:1px solid var(--edge); background:var(--blank); }
+.legend { gap:.375rem; font-size:.8125rem; }
+.legend i { width:clamp(2rem,10cqw,5rem); height:.75rem; border-radius:2px; }
+.legend .blank { width:.75rem; border:1px solid var(--color-map-edge); background:var(--color-map-empty); }
 .legend i + .blank { margin-left:.5rem; }
 .controls { gap:.25rem; }
-button { width:2.15rem; height:2.15rem; display:grid; place-items:center; border:1px solid var(--color-border);
-  border-radius:var(--radius-sm); background:var(--color-bg); color:var(--color-primary); cursor:pointer; }
+button { width:var(--control-height); height:var(--control-height); display:grid; place-items:center; border:1px solid var(--color-border-strong);
+  border-radius:var(--radius-sm); background:var(--color-bg); color:var(--color-primary); cursor:pointer; transition:background-color var(--duration-fast),border-color var(--duration-fast); }
 button svg { width:1rem; }
-button:hover:enabled { background:var(--color-primary-soft); }
+button:hover:enabled { border-color:var(--color-border-hover); background:var(--color-surface-hover); }
 button:disabled { color:var(--color-text-disabled); cursor:default; }
 @container (max-width:540px) {
   .plot:not(.zoomed) g[data-province]:not(.available) { display:none; }

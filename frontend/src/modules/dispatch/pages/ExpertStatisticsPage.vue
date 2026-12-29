@@ -46,6 +46,7 @@ const presenting = ref(false)
 </template>
 
 <style scoped>
-.statistics { color:#344960; font-size:.875rem; font-variant-numeric:tabular-nums; }
-.work-empty button { margin-left:.5rem; color:var(--color-primary); cursor:pointer; }
+.statistics { color:var(--color-text-body); font-size:.875rem; font-variant-numeric:tabular-nums; }
+.work-empty button { margin-left:.5rem; color:var(--color-primary); font-weight:550; cursor:pointer; }
+.work-empty button:hover { text-decoration:underline; text-underline-offset:.25em; }
 </style>

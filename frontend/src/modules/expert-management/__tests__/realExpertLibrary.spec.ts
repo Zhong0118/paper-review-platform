@@ -52,6 +52,8 @@ describe('real expert library', () => {
     const dialog = w.get('[role=dialog]')
     expect(dialog.text()).toContain('计算')
     expect(dialog.text()).toContain('盲审')
+    expect(dialog.findAll('del').map(item => item.text())).toEqual(['计算'])
+    expect(dialog.findAll('ins').map(item => item.text())).toEqual(['图模型', '盲审'])
     expect(dialog.get('[data-review-approve]').attributes('disabled')).toBeDefined()
     await dialog.get('textarea').setValue('请按新资料核对')
     await dialog.get('[data-review-return]').trigger('click')
@@ -146,6 +148,16 @@ describe('real expert library', () => {
     expect(wrapper.text()).not.toContain('周教授')
   })
 
+  it('keeps literal tags distinct from status labels in the collapsed filter summary', async () => {
+    const w = await page()
+    await w.get('form input[placeholder="完整标签"]').setValue('missing')
+    await w.get('[data-filter=profile_status]').setValue('missing')
+    await w.get('form').trigger('submit')
+    await flushPromises()
+    expect(w.get('.applied').text()).toContain('研究方向：missing')
+    expect(w.get('.applied').text()).toContain('资料核对：资料有缺项')
+  })
+
   it('combines discipline and maintenance filters, preserving bindings on explicit confirmation', async () => {
     const binding = {discipline_code:'0812', name:'计算机软件与理论'}
     const row = { ...expert, secondary_disciplines:[binding], profile_alerts:['DOCTORAL', 'STALE'], masters_supervisor:false, keywords:['A；B'] }
@@ -238,6 +250,7 @@ describe('real expert library', () => {
     await w.get('[data-filter=service-status]').setValue('AVAILABLE')
     await w.get('[data-expert-id="expert-1"] [data-action=pause-expert]').trigger('click')
     expect(w.get('[role=dialog]').text()).toContain('已分配')
+    expect(document.activeElement).toBe(w.get('[role=dialog] [data-cancel]').element)
     await w.get('[data-field=reason]').setValue('本学期暂停')
     await w.get('[data-action=save-status]').trigger('click')
     await flushPromises()

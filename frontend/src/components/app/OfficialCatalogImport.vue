@@ -18,14 +18,14 @@ async function apply(){if(!preview.value)return;busy.value=true;error.value='';t
       </div>
       <button type="button" :disabled="busy" @click="inspect">{{ busy && !preview ? '预览中…' : '预览官方目录导入' }}</button>
     </header>
-    <p v-if="error" role="alert">{{ error }}</p>
-    <p v-if="notice" role="status">{{ notice }}</p>
+    <p v-if="error" class="work-note danger" role="alert">{{ error }}</p>
+    <p v-if="notice" class="work-note success" role="status">{{ notice }}</p>
     <div v-if="preview" class="preview">
       <table aria-label="目录变更预览">
-        <thead><tr><th>目录</th><th>新增</th><th>更新</th><th>未变</th></tr></thead>
+        <thead><tr><th scope="col">目录</th><th scope="col">新增</th><th scope="col">更新</th><th scope="col">未变</th></tr></thead>
         <tbody>
-          <tr><th scope="row">学科</th><td>{{ preview.disciplines.added }}</td><td>{{ preview.disciplines.changed }}</td><td>{{ preview.disciplines.unchanged }}</td></tr>
-          <tr><th scope="row">院校</th><td>{{ preview.institutions.added }}</td><td>{{ preview.institutions.changed }}</td><td>{{ preview.institutions.unchanged }}</td></tr>
+          <tr><th scope="row">学科</th><td :class="{ changed: preview.disciplines.added }">{{ preview.disciplines.added }}</td><td :class="{ changed: preview.disciplines.changed }">{{ preview.disciplines.changed }}</td><td>{{ preview.disciplines.unchanged }}</td></tr>
+          <tr><th scope="row">院校</th><td :class="{ changed: preview.institutions.added }">{{ preview.institutions.added }}</td><td :class="{ changed: preview.institutions.changed }">{{ preview.institutions.changed }}</td><td>{{ preview.institutions.unchanged }}</td></tr>
         </tbody>
       </table>
       <ul v-if="preview.sources.length" aria-label="目录来源">
@@ -37,24 +37,33 @@ async function apply(){if(!preview.value)return;busy.value=true;error.value='';t
         <span>仅更新基础目录，学校需单独开通</span>
         <button type="button" :disabled="busy" @click="apply">{{ busy ? '导入中…' : '确认导入当前预览' }}</button>
       </footer>
-      <p v-else role="status">目录已是最新，无需导入</p>
+      <p v-else class="work-note" role="status">目录已是最新，无需导入</p>
     </div>
   </section>
 </template>
 
 <style scoped>
-.official-import,.preview { display:grid; gap:.8rem; min-width:0; color:var(--color-text-secondary); font-size:.875rem }
-.official-import { border:1px solid var(--color-border); background:white; padding:1rem; border-radius:.4rem }
-header,footer { display:flex; align-items:center; flex-wrap:wrap; justify-content:space-between; gap:.6rem }
-h2 { font-size:1rem; color:var(--color-text-primary) }
-button { padding:.5rem .8rem; border-radius:.3rem; border:1px solid #b8c8d2; color:var(--color-primary); cursor:pointer }
-button:disabled { opacity:.6; cursor:wait }
-footer button { background:var(--color-primary); color:white; border-color:transparent }
-table { width:100%; border-collapse:collapse; font-variant-numeric:tabular-nums }
-th,td { padding:.45rem .6rem; text-align:right; border-bottom:1px solid var(--color-border) }
-th:first-child { text-align:left }
-thead { background:#f5f8fc }
-ul { display:flex; flex-wrap:wrap; gap:.4rem 1rem; list-style:none; font-size:.82rem }
-a { color:var(--color-primary); text-decoration:underline; text-underline-offset:3px }
-[role=alert] { color:var(--color-danger) }
+.official-import,.preview { display:grid; grid-template-columns:minmax(0,1fr); gap:.875rem; min-width:0; color:var(--color-text-secondary); font-size:.875rem; font-variant-numeric:tabular-nums; }
+.official-import { padding:1rem; border:1px solid var(--color-border); border-radius:var(--radius-md); background:var(--color-bg); }
+header,footer { display:flex; align-items:center; flex-wrap:wrap; justify-content:space-between; gap:.625rem; }
+h2 { color:var(--color-text-strong); font-size:1rem; font-weight:600; }
+header p { font-size:.8125rem; }
+button { min-height:var(--control-height); padding:0 .875rem; border:1px solid var(--color-border-strong); border-radius:var(--radius-sm); background:var(--color-bg); color:var(--color-primary); font-weight:550; cursor:pointer; transition:border-color var(--duration-fast),background-color var(--duration-fast); }
+button:enabled:hover { border-color:var(--color-border-hover); background:var(--color-surface-hover); }
+button:disabled { opacity:.55; cursor:wait; }
+footer button { border-color:var(--color-primary); background:var(--color-primary); color:var(--color-text-inverse); }
+footer button:enabled:hover { border-color:var(--color-primary-hover); background:var(--color-primary-hover); }
+table { width:100%; border-collapse:collapse; }
+th,td { padding:.5rem .75rem; border-bottom:1px solid var(--color-border); text-align:right; }
+th { font-weight:500; }
+th:first-child { text-align:left; }
+thead { background:var(--color-surface-header); font-size:.8125rem; }
+tbody th { color:var(--color-text-primary); }
+.changed { color:var(--color-primary); font-weight:600; }
+ul { display:flex; flex-wrap:wrap; gap:.375rem 1rem; list-style:none; font-size:.8125rem; }
+a { color:var(--color-primary); text-decoration:underline; text-underline-offset:.2em; overflow-wrap:anywhere; }
+@media(max-width:640px) {
+  button { min-height:2.5rem; }
+  footer button { flex:1 1 100%; }
+}
 </style>

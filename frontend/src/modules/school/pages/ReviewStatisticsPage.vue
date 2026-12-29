@@ -75,7 +75,7 @@ watch(() => auth.sessionVersion, () => {
           </div>
           <ResultAnalysis v-if="axis === 'analysis'" :analysis="data.analysis" :batch="selectedBatch" :total="total" />
           <ReviewStatisticsTable v-else :key="axis" :rows="rows" :axis="axis" />
-          <p v-if="axis !== 'analysis' && total.published > total.classified" class="notice">
+          <p v-if="axis !== 'analysis' && total.published > total.classified" class="notice work-note warning">
             {{ total.published - total.classified }} 篇发布结果缺少明确结论，未计入通过率
           </p>
         </template>
@@ -98,11 +98,12 @@ watch(() => auth.sessionVersion, () => {
 </template>
 
 <style scoped>
-.statistics { color:#344960; font-size:.875rem; font-variant-numeric:tabular-nums; }
-.work-empty button { color:var(--color-primary); cursor:pointer; margin-left:.6rem; }
-.notice { margin-top:.8rem; font-size:.82rem; color:var(--color-billing-frozen); }
+.statistics { color:var(--color-text-body); font-size:.875rem; font-variant-numeric:tabular-nums; }
+.work-empty button { margin-left:.6rem; color:var(--color-primary); font-weight:550; cursor:pointer; }
+.work-empty button:hover { text-decoration:underline; text-underline-offset:.25em; }
+.notice { margin-top:.875rem; }
 .work-tabs { margin-bottom:.65rem; }
-.work-tabs span { margin-left:auto; color:#52677f; font-size:.82rem; font-weight:400; }
+.work-tabs span { margin-left:auto; color:var(--color-text-secondary); font-size:.8125rem; font-weight:400; }
 .projection { display:grid; grid-template-columns:minmax(0,1fr); gap:1em; font-size:clamp(1rem,min(1.2vw,2.08vh),1.5rem); }
 .board { background:var(--color-bg); border:1px solid var(--color-border); border-radius:var(--radius-md); padding:.8em clamp(.75em,1.5vw,1.25em); }
 .comparison { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:2em; }

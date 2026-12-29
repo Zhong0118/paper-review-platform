@@ -3,10 +3,10 @@ import { rate, type totals } from '../reviewStatistics'
 
 defineProps<{ total: ReturnType<typeof totals> }>()
 const stages = [
-  { key: 'waiting', label: '待派单', color: 'var(--color-blind-rail)' },
-  { key: 'invited', label: '邀请中', color: 'var(--color-result-processing)' },
-  { key: 'in_review', label: '评阅中', color: 'var(--color-info)' },
-  { key: 'submitted', label: '已交回', color: 'var(--color-primary)' },
+  { key: 'waiting', label: '待派单', color: 'var(--color-data-idle)' },
+  { key: 'invited', label: '邀请中', color: 'var(--color-data-low)' },
+  { key: 'in_review', label: '评阅中', color: 'var(--color-data-mid)' },
+  { key: 'submitted', label: '已交回', color: 'var(--color-data-high)' },
 ] as const
 </script>
 
@@ -33,15 +33,16 @@ const stages = [
 </template>
 
 <style scoped>
-.overview { margin:1rem 0 .8rem; padding:1.15rem 1.35rem 1rem; border:1px solid #dce4ee; border-radius:var(--radius-md); }
+.overview { margin:1rem 0 .8rem; padding:1.15rem 1.35rem 1rem; border:1px solid var(--color-border); border-radius:var(--radius-md); background:var(--color-bg); }
 dl { display:grid; grid-template-columns: .85fr 1.15fr .85fr 1.15fr; }
-dl div + div { padding-left:clamp(.8rem,2.5vw,3rem); border-left:1px solid #dce4ee; }
-dt, small { color:#52677f; font-size:.82rem; font-weight:400; }
-dd { display:flex; align-items:baseline; gap:.15rem .65rem; flex-wrap:wrap; margin-top:.25rem; font-size:1.8rem; line-height:1.25; font-weight:600; color:#192d43; }
+dl div + div { padding-left:clamp(.8rem,2.5vw,3rem); border-left:1px solid var(--color-border); }
+dt, small { color:var(--color-text-secondary); font-size:.8125rem; font-weight:400; }
+dd { display:flex; align-items:baseline; gap:.15rem .65rem; flex-wrap:wrap; margin-top:.25rem; font-size:1.8rem; line-height:1.25; font-weight:600; color:var(--color-text-strong); }
 dl div:last-child dd { color:var(--color-primary); }
-.bar { display:flex; border-radius:.25rem; overflow:hidden; height:.55rem; margin:1.25rem 0 .8rem; }
+.bar { display:flex; gap:2px; border-radius:var(--radius-xs); overflow:hidden; height:.625rem; margin:1.25rem 0 .8rem; }
 ul { display:flex; gap:.5rem clamp(1rem, 3vw, 3rem); flex-wrap:wrap; }
-li { display:flex; gap:.45rem; align-items:center; font-size:.84rem; }
+li { display:flex; gap:.5rem; align-items:center; font-size:.8125rem; }
+li b { color:var(--color-text-strong); font-weight:600; }
 li i { width:.6rem; height:.6rem; border-radius:2px; }
 @media(max-width:900px) {
   dl { grid-template-columns:repeat(4,1fr); }

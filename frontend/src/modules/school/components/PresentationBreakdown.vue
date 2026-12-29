@@ -50,14 +50,14 @@ const visible = computed(() => entries.value.slice(start.value, start.value + pa
 <style scoped>
 header, .pages { display:flex; align-items:center; justify-content:space-between; gap:.4em; }
 header { min-height:2em; margin-bottom:.4em; }
-h2 { color:var(--color-primary-active); font-size:1.1em; font-weight:600; }
-.pages span, small, thead { color:var(--color-blind-rail); font-size:.9em; }
-button { width:2em; height:2em; display:grid; place-items:center; border:1px solid var(--color-border); border-radius:var(--radius-sm); color:var(--color-primary); cursor:pointer; }
+h2 { color:var(--color-text-strong); font-size:1.1em; font-weight:600; }
+.pages span, small, thead { color:var(--color-text-secondary); font-size:.9em; }
+button { transition:background-color var(--duration-fast); width:2em; height:2em; display:grid; place-items:center; border:1px solid var(--color-border); border-radius:var(--radius-sm); color:var(--color-primary); cursor:pointer; }
 button:disabled { color:var(--color-text-disabled); cursor:default; }
 button:enabled:hover { background:var(--color-primary-soft); }
 svg { width:1em; }
 table { width:100%; text-align:right; }
-thead { background:var(--color-primary-50); }
+thead { background:var(--color-surface-header); }
 th, td { padding:.4em .5em; border-bottom:1px solid var(--color-border); }
 th { font-weight:500; }
 th:first-child { text-align:left; overflow-wrap:anywhere; }
@@ -70,6 +70,6 @@ td:last-child { font-weight:600; color:var(--color-primary); }
   th, td { padding:0; border:0; }
   th { grid-column:1/-1; }
   td { text-align:left; }
-  td::before { display:block; content:attr(data-label); color:var(--color-blind-rail); font-weight:400; font-size:.9em; }
+  td::before { display:block; content:attr(data-label); color:var(--color-text-secondary); font-weight:400; font-size:.9em; }
 }
 </style>

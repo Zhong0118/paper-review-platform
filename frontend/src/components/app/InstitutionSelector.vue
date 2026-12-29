@@ -52,7 +52,7 @@ onBeforeUnmount(() => generation++)
   <fieldset>
     <legend>官方院校</legend>
     <div v-if="modelValue" class="institution-choice">
-      <span>已选：{{ modelValue.code }} · <strong>{{ modelValue.name }}</strong></span>
+      <span>已选：<code>{{ modelValue.code }}</code> · <strong>{{ modelValue.name }}</strong></span>
       <button ref="changeButton" type="button" data-change-institution @click="choose(null)">重选</button>
     </div>
     <template v-else>
@@ -61,11 +61,11 @@ onBeforeUnmount(() => generation++)
           placeholder="校名或 10 位标识码" @input="resetResults" @keydown.enter.prevent="search">
         <button type="button" :disabled="busy" @click="search">{{ busy ? '查询中…' : '查询院校' }}</button>
       </div>
-      <p v-if="error" role="alert">{{ error }}</p>
+      <p v-if="error" class="work-note danger" role="alert">{{ error }}</p>
       <p v-else-if="rows?.length === 0" role="status">未找到院校，请检查关键词或先导入官方目录。</p>
       <div v-else-if="rows" class="institution-options">
         <button v-for="item in rows" :key="item.code" type="button" @click="choose(item)">
-          <strong>{{ item.name }}</strong> · {{ item.code }} · {{ item.province }} {{ item.level || '成人高校' }}
+          <strong>{{ item.name }}</strong><small><code>{{ item.code }}</code> · {{ item.province }} · {{ item.level || '成人高校' }}</small>
         </button>
       </div>
       <p v-if="rows?.length === 100">最多展示 100 项，请缩小查询范围。</p>
@@ -74,17 +74,28 @@ onBeforeUnmount(() => generation++)
 </template>
 
 <style scoped>
-fieldset { min-width:0; border:0; padding:0; color:#435461; font-size:.8rem }
-legend { margin-bottom:.25rem }
-.institution-choice { display:flex; align-items:center; gap:.5rem }
-.institution-choice span { flex:1; overflow-wrap:anywhere; font-size:.9rem }
-input,button { padding:.5rem; border:1px solid #b8c8d2; border-radius:.25rem; min-height:2.4rem }
-input { flex:1; min-width:0 }
-button { color:var(--color-primary); background:white; font-weight:600; cursor:pointer }
-button:disabled { opacity:.6; cursor:wait }
-.institution-options { max-height:12rem; overflow:auto; margin-top:.4rem }
-.institution-options button { display:block; width:100%; text-align:left; font-weight:400; border-color:var(--color-border) }
-button:hover,button:focus-visible { background:#edf5ff }
-p { margin-top:.45rem }
-[role=alert] { color:var(--color-danger) }
+fieldset { min-width:0; padding:0; border:0; color:var(--color-text-secondary); font-size:.8125rem; font-variant-numeric:tabular-nums; }
+legend { margin-bottom:.375rem; color:var(--color-text-primary); font-weight:550; }
+code { font-family:var(--font-data); }
+strong { color:var(--color-text-strong); font-weight:600; }
+.institution-choice { display:flex; align-items:stretch; gap:.5rem; }
+.institution-choice span { flex:1; align-content:center; min-width:0; padding:.375rem .75rem; border:1px solid var(--color-status-primary-border); border-radius:var(--radius-sm); background:var(--color-surface-selected); font-size:.875rem; line-height:1.5; overflow-wrap:anywhere; }
+input,button { min-height:var(--control-height); padding:.375rem .75rem; border:1px solid var(--color-border-strong); border-radius:var(--radius-sm); background:var(--color-bg); font-size:.875rem; transition:border-color var(--duration-fast),background-color var(--duration-fast); }
+input { flex:1; min-width:0; color:var(--color-text-primary); }
+input::placeholder { color:var(--color-text-tertiary); opacity:1; }
+input:focus-visible { border-color:var(--color-focus); outline-offset:0; }
+button { flex:none; color:var(--color-primary); font-weight:550; cursor:pointer; }
+:is(input,button):enabled:hover { border-color:var(--color-border-hover); }
+button:enabled:hover { background:var(--color-surface-hover); }
+button:disabled { opacity:.55; cursor:wait; }
+.institution-options { max-height:14rem; overflow:auto; margin-top:.5rem; border:1px solid var(--color-border); border-radius:var(--radius-sm); }
+.institution-options button { display:block; width:100%; padding:.5rem .75rem; border:0; border-bottom:1px solid var(--color-border-subtle); border-radius:0; font-weight:400; text-align:left; }
+.institution-options button:last-child { border-bottom:0; }
+.institution-options button:focus-visible { background:var(--color-surface-selected); outline-offset:-2px; }
+.institution-options small { display:block; color:var(--color-text-secondary); font-size:.8125rem; }
+p { margin-top:.5rem; line-height:1.6; }
+@media(max-width:640px) {
+  input { min-height:var(--control-height-touch); font-size:1rem; }
+  button { min-height:var(--control-height-touch); }
+}
 </style>

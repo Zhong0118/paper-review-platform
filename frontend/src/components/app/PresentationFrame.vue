@@ -73,16 +73,16 @@ onBeforeUnmount(() => {
   border:0; overflow:auto; background:var(--color-page); color:var(--color-text-primary);
   font-family:var(--font-body); font-variant-numeric:tabular-nums;
 }
-header { display:flex; align-items:center; flex-wrap:wrap; padding:1rem 1.75rem; gap:.4rem 1rem; border-bottom:1px solid var(--color-border); background:var(--color-bg); color:var(--color-blind-rail); font-size:.875rem; }
-h1 { font-size:var(--text-h1); font-weight:650; color:var(--color-primary-active); }
+header { display:flex; align-items:center; flex-wrap:wrap; padding:1rem 1.75rem; gap:.4rem 1rem; border-bottom:1px solid var(--color-border); background:var(--color-bg); color:var(--color-text-secondary); font-size:.875rem; }
+h1 { font-size:var(--text-h1); font-weight:600; color:var(--color-text-strong); }
 .scope { color:var(--color-text-primary); font-weight:550; overflow-wrap:anywhere; }
 header div, header button { display:flex; align-items:center; gap:.5rem; }
 header div { margin-left:auto; }
-header button { padding:.45rem .65rem; border-radius:var(--radius-sm); color:var(--color-primary); cursor:pointer; }
-header button:hover { background:var(--color-primary-soft); }
+header button { min-height:var(--control-height); padding:0 .75rem; border:1px solid var(--color-border-strong); border-radius:var(--radius-sm); background:var(--color-bg); color:var(--color-primary); font-weight:550; cursor:pointer; transition:background-color var(--duration-fast),border-color var(--duration-fast); }
+header button:hover { border-color:var(--color-border-hover); background:var(--color-surface-hover); }
 header svg { width:1rem; height:1rem; }
 main { padding:1.125rem 1.75rem; }
-p { color:var(--color-danger); padding:.5rem 1rem 0; }
+p { padding:.5rem 1.75rem; border-bottom:1px solid var(--color-status-danger-border); background:var(--color-status-danger-bg); color:var(--color-status-danger-fg); font-size:.875rem; }
 @media(min-width:981px) and (max-height:780px) {
   header { padding-block:.65rem; }
   main { padding-block:.75rem; }
@@ -91,7 +91,7 @@ p { color:var(--color-danger); padding:.5rem 1rem 0; }
   header { padding:.65rem .85rem; gap:.3rem .5rem; font-size:.8rem; }
   header span { flex-basis:100%; order:1; }
   h1 { font-size:1.125rem; }
-  header button { padding:.45rem .2rem; gap:.25rem; }
+  header button { min-height:2.5rem; padding:0 .625rem; gap:.25rem; }
   main { padding:.75rem; }
 }
 </style>
