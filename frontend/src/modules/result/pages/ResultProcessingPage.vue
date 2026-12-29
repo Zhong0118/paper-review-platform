@@ -397,7 +397,7 @@ watch([timeScope.scope, timeScope.identity, () => route.query.thesis, () => rout
                     </template>
                     <template v-else-if="column.id==='batch'">{{batches.get(item.review_batch?.id) || '—'}}</template>
                     <template v-else-if="column.id==='discipline'">{{item.current_version.discipline_name || '—'}}</template>
-                    <span v-else-if="column.id==='stage'" class="work-badge" :class="{active:group(item)==='published',attention:group(item)==='confirm'}">{{tabs[group(item)]}}</span>
+                    <span v-else-if="column.id==='stage'" class="work-badge" :class="{active:group(item)==='published',attention:group(item)==='confirm',processing:group(item)==='ready'||group(item)==='processing'}">{{tabs[group(item)]}}</span>
                     <template v-else-if="column.id==='quality'">
                       <b class="total">{{ item.quality?.total ?? '—' }}</b>
                       <small :class="{'check-hint':item.quality?.check_codes?.length}">{{ qualityLabel(item) }}</small>
@@ -417,23 +417,26 @@ watch([timeScope.scope, timeScope.identity, () => route.query.thesis, () => rout
           </div>
           <p v-else class="work-empty">没有匹配的结果 <button v-if="!scopeRows.length" @click="filter('', 'all', '', 'all')">清除全部筛选</button></p>
         </template>
-        <p v-if="notice === correctionConflict || notice === publicationConflict" role="alert" class="hold">{{notice}}</p>
-        <p v-else-if="notice" role="status" class="notice">{{notice}}</p>
+        <p v-if="notice === correctionConflict || notice === publicationConflict" role="alert" class="work-note warning">{{notice}}</p>
+        <p v-else-if="notice" role="status" class="work-note" :class="{success:notice==='发布成功'||notice==='更正处理完成'}">{{notice}}</p>
       </template>
       <dialog v-if="!demoEnabled && canPublish" ref="confirmDialog" role="dialog" aria-labelledby="publish-title">
         <h2 id="publish-title">确认发布评审结果？</h2>
-        <p>{{paperMeta}}<br>{{ selectedTitle }}</p>
-        <strong>综合总分 {{ score }} · {{ detail?.outcome?.label }}</strong>
-        <p>专家建议　{{ conclusion }}</p>
+        <div class="publish-target">
+          <h3>{{ selectedTitle }}</h3>
+          <small>{{paperMeta}}</small>
+          <strong>综合总分 {{ score }} · {{ detail?.outcome?.label }}</strong>
+          <p>专家建议　{{ conclusion }}</p>
+        </div>
         <p v-if="checkNotice" class="check-hint">{{ checkNotice }}</p>
         <p>发布后，学生和关联导师可查看匿名评阅意见。后续更正需要重新审批。</p>
         <footer>
           <button type="button" autofocus @click="confirmDialog?.close()">返回核对</button>
-          <button type="button" data-action="confirm-publish" @click="publish">确认发布</button>
+          <button type="button" class="primary" data-action="confirm-publish" @click="publish">确认发布</button>
         </footer>
       </dialog>
       <BlindRail v-if="demoEnabled" audience="本校论文、匿名任务序号与评阅汇总" hidden-from="专家姓名、联系方式和专家库档案" stage="单专家结果核对与发布" />
-      <div v-else-if="thesisId" ref="paper" class="paper" tabindex="-1" aria-label="所选论文">
+      <div v-else-if="thesisId" ref="paper" class="paper" :class="{single:target}" tabindex="-1" aria-label="所选论文">
         <div><h2 v-if="selectedTitle" class="selected" :class="{compact:!target}">{{ selectedTitle }}</h2>
           <small>{{paperMeta}}</small>
           <small v-if="checkNotice" class="check-hint">{{ checkNotice }}</small>
@@ -455,15 +458,15 @@ watch([timeScope.scope, timeScope.identity, () => route.query.thesis, () => rout
       </div>
       <p v-else-if="!queue.length && !loading && !error" class="work-empty">暂无待发布或已发布结果。</p>
       <p v-else-if="visible.length" class="work-empty">请选择一篇论文查看结果</p>
-      <p v-if="loading" role="status">正在加载结果…</p>
-      <section v-else-if="error" role="alert">
-        <p>{{ error }}</p>
+      <p v-if="loading" class="work-empty" role="status">正在加载结果…</p>
+      <section v-else-if="error" class="work-note danger" role="alert">
+        {{ error }}
         <button data-action="retry-results" type="button" @click="retry">重新加载</button>
       </section>
       <template v-else-if="rows.length">
-        <p v-if="!published && correction === 'IN_PROGRESS'" role="status" class="hold">更正处理中，暂不能发布，请在更正结束后刷新核对</p>
+        <p v-if="!published && correction === 'IN_PROGRESS'" role="status" class="work-note warning">更正处理中，暂不能发布，请在更正结束后刷新核对</p>
         <h3 v-else-if="!published && awaiting" class="version-label">原评阅结果（尚未发布）</h3>
-        <p v-if="exportError" role="alert">{{exportError}}</p>
+        <p v-if="exportError" class="work-note danger" role="alert">{{exportError}}</p>
         <ResultSummaryPanel :average="score" :conclusion="conclusion" :published="published">
           <template v-if="detail?.outcome" #default>
             <ReviewOutcomeNotice audience="school" :outcome="detail.outcome" :rule-version="detail.rule_snapshot?.version ?? ''"
@@ -484,76 +487,98 @@ watch([timeScope.scope, timeScope.identity, () => route.query.thesis, () => rout
           :focus-pending="route?.hash === '#correction' && target === thesisId && awaiting"
           @changed="load(thesisId,'更正处理完成')" @conflict="reloadChangedCorrection" />
       </template>
-      <p v-else-if="demoEnabled || thesisId">尚未收到有效评阅意见，暂不能发布结果。</p>
+      <p v-else-if="demoEnabled || thesisId" class="work-empty">尚未收到有效评阅意见，暂不能发布结果。</p>
     </div>
   </PortalLayout>
 </template>
 <style scoped>
-dialog { width: min(28rem, 92vw); margin: auto; padding: 1.5rem; border: 1px solid var(--color-border); border-radius: .5rem; }
-dialog::backdrop { background: rgb(22 39 56 / 40%); }
-dialog h2 { font-size: 1.2rem; font-weight: 650; }
-dialog p { margin: .85rem 0; color: #465766; overflow-wrap: anywhere; }
-dialog footer { display: flex; justify-content: end; gap: .75rem; }
-.result-page dialog button:first-child { background: white; color: #1b4f8a; }
-.result-page { display:grid;grid-template-columns:minmax(0,1fr);gap:1rem;color:#344960 }
-.result-page button {cursor:pointer}
-.result-page button:disabled {opacity:.55;cursor:default}
-.work-tools :deep(.compact) {display:contents}
-.work-tools :deep(.compact p) {order:3;flex-basis:100%;max-width:none;margin:0}
+.result-page { display:grid; grid-template-columns:minmax(0,1fr); gap:1rem; color:var(--color-text-body); font-variant-numeric:tabular-nums; }
+.result-page button { cursor:pointer; }
+.result-page button:disabled { opacity:.55; cursor:default; }
+.work-tools :deep(.compact) { display:contents; }
+.work-tools :deep(.compact p) { order:3; flex-basis:100%; max-width:none; margin:0; }
+.work-tools select.batch { max-width:min(15rem,100%); text-overflow:ellipsis; }
 @media(min-width:901px) {
-  .work-tools :deep(.compact p) {text-align:right}
-  .work-tools .column-preferences {margin-left:0}
-  .work-tools input[type=search] {flex:0 1 15rem}
+  .work-tools :deep(.compact p) { text-align:right; }
+  .work-tools .column-preferences { margin-left:0; }
+  .work-tools input[type=search] { flex:0 1 15rem; }
 }
-.work-tools select.batch {max-width:min(15rem,100%);text-overflow:ellipsis}
-.paper {display:flex;align-items:center;justify-content:space-between;gap:.8rem;scroll-margin-top:1rem}
-.paper > div:first-child {min-width:0;overflow-wrap:anywhere}
-.paper-actions {display:flex;align-items:center;gap:.6rem;flex-shrink:0}
-.paper button.secondary {background:white;color:var(--color-primary);border-color:var(--color-border)}
-.version-label {margin-bottom:-.4rem;font-weight:600}
-.paper button,dialog button {flex-shrink:0;padding:.5rem .75rem;background:var(--color-primary);color:white;border:1px solid var(--color-primary);border-radius:.4rem;font-size:.9rem}
-.result-page a,.result-page section[role=alert] button,.work-empty button {color:var(--color-primary)}
-.result-page [role=alert] {color:#993e21}
-.notice,.hold {font-size:.9rem;padding:.65rem 1rem;background:#edf7f1;color:#19654e}
-.hold,.attention {color:#87451d;background:#fff4e4}
-.result-queue {max-height:max(13rem,37dvh);overflow:auto;border:1px solid #dce4ee;border-radius:.5rem}
-.picker {display:none}
-table {width:100%;font-size:.875rem;table-layout:fixed;border-collapse:collapse}
-th,td {padding:.65rem .9rem;border-bottom:1px solid #dce4ee;overflow-wrap:anywhere;text-align:left}
-th {position:sticky;top:0;background:#f4f7fa;color:#506278;font-size:.81rem;font-weight:500}
-th[data-column-header=batch] {width:21%}
-th[data-column-header=discipline] {width:15%}
-th[data-column-header=stage] {width:8rem}
-th[data-column-header=quality] {width:8.5rem}
-th[data-column-header=actions],td[data-column-cell=actions] {text-align:right;width:5rem}
-td[data-column-cell=batch],td[data-column-cell=discipline] {text-wrap:balance}
-@media(min-width:901px) and (max-width:1280px) { th,td {padding-inline:.65rem} }
-.total {font-family:var(--font-data);font-weight:600}
-.check-hint {color:#87451d;font-weight:550}
-.paper .check-hint {font-size:.875rem;margin-top:.4rem}
-tr:last-child td {border-bottom:none}
-tbody tr:hover {background:#f7faff}
-tbody tr.current {background:#edf5ff;box-shadow:inset 3px 0 var(--color-primary)}
-td button {text-align:left;color:var(--color-primary);font-weight:550;overflow-wrap:anywhere}
-td[data-column-cell=thesis] button {color:#192d43}
-td button:hover {text-decoration:underline}
-small {display:block;font-size:.8rem;color:#52677f;margin-top:.15rem}
-.selected { color:#192d43; font-size:1.125rem; font-weight:600; overflow-wrap:anywhere; }
+.work-empty button { color:var(--color-primary); font-weight:550; text-decoration:underline; text-underline-offset:.2em; }
+
+/* 队列 */
+.result-queue { max-height:max(13rem,37dvh); overflow:auto; border:1px solid var(--color-border); border-radius:var(--radius-md); background:var(--color-bg); }
+.picker { display:none; }
+table { width:100%; table-layout:fixed; border-collapse:collapse; font-size:.875rem; }
+th, td { padding:.65rem .9rem; border-bottom:1px solid var(--color-border-subtle); line-height:1.5; overflow-wrap:anywhere; text-align:left; }
+th { position:sticky; top:0; border-bottom-color:var(--color-border); background:var(--color-surface-header); color:var(--color-text-secondary); font-size:.8125rem; font-weight:500; }
+th[data-column-header=batch] { width:21%; }
+th[data-column-header=discipline] { width:15%; }
+th[data-column-header=stage] { width:8rem; }
+th[data-column-header=quality] { width:8.5rem; }
+th[data-column-header=actions], td[data-column-cell=actions] { width:5rem; text-align:right; }
+td[data-column-cell=batch], td[data-column-cell=discipline] { text-wrap:balance; }
+@media(min-width:901px) and (max-width:1280px) { th, td { padding-inline:.65rem; } }
+tr:last-child td { border-bottom:0; }
+tbody tr { transition:background-color var(--duration-fast); }
+tbody tr:hover { background:var(--color-surface-hover); }
+tbody tr.current { background:var(--color-surface-selected); box-shadow:inset 2px 0 var(--color-primary); }
+td .work-badge { display:inline-block; white-space:nowrap; }
+td button { color:var(--color-primary); font-weight:550; overflow-wrap:anywhere; text-align:left; }
+td[data-column-cell=thesis] button { color:var(--color-text-strong); font-weight:600; }
+td[data-column-cell=thesis] small { font-family:var(--font-data); font-size:.75rem; }
+td button:enabled:hover { color:var(--color-primary); text-decoration:underline; text-underline-offset:.25em; }
+td button:focus-visible { outline-offset:-1px; }
+.total { color:var(--color-text-strong); font-weight:600; }
+small { display:block; margin-top:.125rem; color:var(--color-text-secondary); font-size:.8125rem; }
+td small.check-hint { color:var(--color-warning); font-weight:550; }
+
+/* 单篇核对：与上方队列以分隔线区分 */
+.paper { display:flex; align-items:center; justify-content:space-between; gap:.75rem 1rem; margin-top:.5rem; padding-top:1.25rem; border-top:1px solid var(--color-border); scroll-margin-top:1rem; }
+.paper.single { margin-top:0; padding-top:0; border-top:0; }
+.paper > div:first-child { min-width:0; overflow-wrap:anywhere; }
+.selected { color:var(--color-text-strong); font-family:var(--font-display); font-size:1.25rem; font-weight:600; line-height:1.45; text-wrap:balance; overflow-wrap:anywhere; }
+.paper .check-hint, dialog .check-hint { width:fit-content; margin-top:.5rem; padding:.125rem .5rem; border:1px solid var(--color-status-warning-border); border-radius:var(--radius-xs); background:var(--color-status-warning-bg); color:var(--color-status-warning-fg); font-size:.8125rem; font-weight:550; line-height:1.5; }
+.paper-actions { display:flex; flex-shrink:0; align-items:center; gap:.6rem; }
+.paper-actions > :is(button,a), dialog footer button { display:inline-flex; flex-shrink:0; align-items:center; justify-content:center; min-height:2.5rem; padding:.375rem .875rem; border:1px solid var(--color-primary); border-radius:var(--radius-sm); background:var(--color-primary); color:var(--color-text-inverse); font-size:.875rem; font-weight:550; transition:background-color var(--duration-fast),border-color var(--duration-fast); }
+.paper-actions > button:enabled:hover, dialog footer button.primary:hover { border-color:var(--color-primary-hover); background:var(--color-primary-hover); }
+.paper-actions > :is(a,button.secondary), dialog footer button:not(.primary) { border-color:var(--color-border-strong); background:var(--color-bg); color:var(--color-primary); }
+.paper-actions > :is(a,button.secondary:enabled):hover, dialog footer button:not(.primary):hover { border-color:var(--color-border-hover); background:var(--color-surface-hover); }
+.version-label { margin-bottom:-.4rem; color:var(--color-text-strong); font-weight:600; }
+
+/* 发布确认 */
+dialog { width:min(30rem,calc(100vw - 2rem)); max-height:90dvh; margin:auto; padding:1.25rem 1.5rem; border:1px solid var(--color-border); border-radius:var(--radius-md); background:var(--color-bg); box-shadow:var(--shadow-lg); color:var(--color-text-body); font-size:.875rem; line-height:1.65; }
+dialog::backdrop { background:var(--color-overlay); }
+dialog h2 { color:var(--color-text-strong); font-size:1.125rem; font-weight:600; }
+dialog p { margin:.75rem 0 0; overflow-wrap:anywhere; }
+dialog .check-hint { margin-top:.75rem; }
+.publish-target { margin-top:1rem; padding:.75rem 1rem; border:1px solid var(--color-border); border-radius:var(--radius-sm); background:var(--color-paper); overflow-wrap:anywhere; }
+.publish-target h3 { color:var(--color-text-strong); font-family:var(--font-display); font-size:1rem; font-weight:600; }
+.publish-target strong { display:block; margin-top:.625rem; color:var(--color-text-strong); font-weight:600; }
+.publish-target p { margin:0; }
+dialog footer { display:flex; justify-content:flex-end; gap:.625rem; margin-top:1.25rem; }
+
 @media(max-width:900px) {
-  .paper {flex-wrap:wrap;gap:.6rem}
-  .work-tools .column-preferences, .result-queue table {display:none}
-  .result-queue {max-height:none}
-  .picker {display:block;position:relative;padding:.65rem 2rem .65rem .85rem;font-size:.94rem;overflow-wrap:anywhere;color:#192d43;font-weight:550}
-  .picker span {display:block;text-wrap:balance}
-  .picker::after {content:'';position:absolute;right:1rem;top:calc(50% - .3rem);width:.45rem;height:.45rem;border:solid currentColor;border-width:0 1.5px 1.5px 0;transform:rotate(45deg);pointer-events:none}
-  .picker:focus-within {outline:2px solid var(--color-primary);outline-offset:-2px}
-  .picker select {position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer}
-  .selected {font-size:1rem}
-  .selected.compact {display:none}
-  .paper-actions {width:100%;flex-wrap:wrap}
-  .paper button {flex:auto}
-  .work-tabs {display:grid;grid-template-columns:repeat(5, minmax(0, 1fr));gap:0}
-  .work-tabs button {display:flex;flex-direction:column-reverse;align-items:center;justify-content:center;gap:.15rem;min-height:3.75rem;font-size:clamp(.75rem,3vw,.875rem)}
-  .work-tabs button b {margin:0}
+  .paper { flex-wrap:wrap; gap:.75rem; }
+  .paper:not(.single) { margin-top:0; padding-top:0; border-top:0; }
+  .work-tools .column-preferences, .result-queue table { display:none; }
+  .result-queue { max-height:none; }
+  .picker { position:relative; display:block; padding:.65rem 2rem .65rem .85rem; color:var(--color-text-strong); font-size:.9375rem; font-weight:550; overflow-wrap:anywhere; }
+  .picker span { display:block; text-wrap:balance; }
+  .picker::after { content:''; position:absolute; top:calc(50% - .3rem); right:1rem; width:.45rem; height:.45rem; border:solid currentColor; border-width:0 1.5px 1.5px 0; transform:rotate(45deg); pointer-events:none; }
+  .picker:focus-within { outline:2px solid var(--color-focus); outline-offset:-2px; }
+  .picker select { position:absolute; inset:0; width:100%; height:100%; opacity:0; cursor:pointer; }
+  .selected { font-size:1.125rem; }
+  .selected.compact { display:none; }
+  .paper-actions { flex-wrap:wrap; width:100%; }
+  .paper-actions > :is(button,a) { flex:auto; }
+  .work-tabs { display:grid; grid-template-columns:repeat(5,minmax(0,1fr)); gap:0; }
+  .work-tabs button { display:flex; flex-direction:column-reverse; align-items:center; justify-content:center; gap:.15rem; min-height:3.75rem; font-size:clamp(.75rem,3vw,.875rem); }
+  .work-tabs button b { margin:0; }
+}
+/* 标题与刷新一行，搜索与筛选依次向下 */
+@media(max-width:640px) {
+  .work-tools select.batch, .work-tools :deep(.compact select) { order:3; flex:1 1 8rem; }
+  dialog { padding:1rem; }
+  dialog footer button { flex:1; }
 }
 </style>

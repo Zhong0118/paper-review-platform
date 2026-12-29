@@ -9,6 +9,6 @@ defineProps<{ number?: number | null; current?: number | null }>()
 </template>
 
 <style scoped>
-.objection-publication { font-size: .8125rem; color: var(--color-text-secondary); font-weight: 500; }
-.objection-publication strong { color: var(--color-primary-active); }
+.objection-publication { color:var(--color-text-secondary); font-size:.8125rem; font-weight:500; font-variant-numeric:tabular-nums; }
+.objection-publication strong { color:var(--color-primary-active); font-weight:600; }
 </style>

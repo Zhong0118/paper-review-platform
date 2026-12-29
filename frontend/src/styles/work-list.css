@@ -1,5 +1,10 @@
 /* Shared by real-mode work queues. Each list sets its own desktop columns. */
 
+/* School dialogs block interaction, including wheel and touch scrolling behind them. */
+html:has(.portal-layout__background.school[inert], .portal-layout__background.school dialog:modal) {
+  overflow:hidden;
+}
+
 /* Folded filters: hidden on desktop, one toggle and a summary below 820px */
 [data-filter-toggle], [data-filter-summary] { display:none; }
 @media (max-width:820px) {
@@ -63,9 +68,20 @@
 .work-actions button[aria-expanded=true] {text-decoration:underline;text-underline-offset:.35rem}
 .work-actions button.primary:hover:enabled { text-decoration:none; }
 .work-actions button.caution {color:var(--color-status-warning-fg)}
-.work-badge {justify-self:start; color:var(--color-status-neutral-fg); background:var(--color-status-neutral-bg); padding:.125rem .5rem; border-radius:var(--radius-xs); font-size:.75rem; font-weight:550; line-height:1.25rem;}
-.work-badge.active { color:var(--color-status-success-fg); background:var(--color-status-success-bg); }
+.work-badge {justify-self:start; color:var(--color-status-neutral-fg); background:var(--color-status-neutral-bg); padding:.0625rem .5rem; border:1px solid var(--color-status-neutral-border); border-radius:var(--radius-xs); font-size:.75rem; font-weight:550; line-height:1.25rem; font-variant-numeric:tabular-nums;}
+.work-badge.active { color:var(--color-status-success-fg); background:var(--color-status-success-bg); border-color:var(--color-status-success-border); }
+.work-badge.attention { color:var(--color-status-warning-fg); background:var(--color-status-warning-bg); border-color:var(--color-status-warning-border); }
+.work-badge.processing { color:var(--color-status-processing-fg); background:var(--color-status-processing-bg); border-color:var(--color-status-processing-border); }
+.work-badge.danger { color:var(--color-status-danger-fg); background:var(--color-status-danger-bg); border-color:var(--color-status-danger-border); }
 .work-empty { color:var(--color-text-secondary); padding:2.5rem 1rem; text-align:center; font-size:.875rem; line-height:1.7; }
+
+/* Page feedback: neutral while loading, a matched tone once there is an outcome */
+.work-note { margin:0; padding:.625rem .875rem; border:1px solid var(--color-border); border-radius:var(--radius-sm); background:var(--color-surface-header); color:var(--color-text-secondary); font-size:.875rem; line-height:1.6; overflow-wrap:anywhere; }
+.work-note.success { color:var(--color-status-success-fg); background:var(--color-status-success-bg); border-color:var(--color-status-success-border); }
+.work-note.warning { color:var(--color-status-warning-fg); background:var(--color-status-warning-bg); border-color:var(--color-status-warning-border); }
+.work-note.danger { color:var(--color-status-danger-fg); background:var(--color-status-danger-bg); border-color:var(--color-status-danger-border); }
+.work-note button { margin-left:.35rem; color:var(--color-primary); font-weight:550; text-decoration:underline; text-underline-offset:.2em; cursor:pointer; }
+.work-note button:disabled { opacity:.55; cursor:default; }
 
 /* One record per block: title and status on the first line, labelled fields, then actions */
 @media(max-width:900px) {

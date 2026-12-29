@@ -100,6 +100,20 @@ it('uses the current school context on the real objection page', async () => {
   const { wrapper } = await page(ObjectionPage)
   expect(wrapper.getComponent(PortalLayout).props('contextLabel')).toBe('学校端 · 本校')
 })
+it('returns focus to the same objection when cancelling a reply', async () => {
+  api.listSchoolObjections.mockResolvedValue(['a', 'b'].map(id => ({ id, thesis_id:id, status:'PROCESSING' })))
+  const { wrapper } = await page(ObjectionPage)
+  document.body.append(wrapper.element)
+  try {
+    const second = wrapper.findAll('article')[1]!
+    await second.get('.work-actions button').trigger('click')
+    expect(document.activeElement).toBe(second.get('textarea').element)
+    await second.get('form button[type=button]').trigger('click')
+    expect(document.activeElement).toBe(second.get('.work-actions button').element)
+    expect(api.resolveObjection).not.toHaveBeenCalled()
+  } finally { wrapper.element.remove() }
+})
+
 it('binds a school reply to one objection and retains it after an error', async () => {
   const rows = ['a', 'b'].map(id => ({ id, thesis_id: id, student_name: '学生' + id, thesis_title: '论文' + id,
     status: 'PROCESSING', reason: '核对评语', request: '诉求' + id, publication_no: 2, current_publication_no: 3 }))

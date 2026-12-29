@@ -19,5 +19,16 @@ function toggle(code:string,checked:boolean){emit('update:modelValue',checked?[.
   </fieldset>
 </template>
 <style scoped>
-.catalog-multi{border:1px solid #cbd7df;padding:.75rem;min-width:0}.catalog-multi>input{box-sizing:border-box;width:100%;padding:.5rem}.catalog-multi__list{max-height:15rem;overflow:auto;margin-top:.5rem}.catalog-multi__list label{display:flex;align-items:center;gap:.5rem;padding:.4rem}.catalog-multi__list input{width:auto!important;min-height:0!important}
+.catalog-multi { min-width:0; padding:.75rem; border:1px solid var(--color-border); border-radius:var(--radius-md); font-variant-numeric:tabular-nums; }
+.catalog-multi legend { padding:0 .25rem; color:var(--color-text-strong); font-weight:550; }
+.catalog-multi>input { box-sizing:border-box; width:100%; min-height:var(--control-height); padding:.375rem .75rem; border:1px solid var(--color-border-strong); border-radius:var(--radius-sm); background:var(--color-bg); transition:border-color var(--duration-fast); }
+.catalog-multi>input:enabled:hover { border-color:var(--color-border-hover); }
+.catalog-multi>input:focus-visible { border-color:var(--color-focus); outline-offset:0; }
+.catalog-multi>input::placeholder { color:var(--color-text-tertiary); opacity:1; }
+.catalog-multi__list { max-height:15rem; overflow:auto; margin-top:.5rem; }
+.catalog-multi__list label { display:flex; align-items:center; gap:.5rem; padding:.4rem; border-radius:var(--radius-xs); cursor:pointer; }
+.catalog-multi__list label:hover { background:var(--color-surface-hover); }
+.catalog-multi__list input { flex:none; width:auto!important; min-height:0!important; accent-color:var(--color-primary); }
+.catalog-multi p { margin:.5rem 0 0; color:var(--color-text-secondary); font-size:.8125rem; }
+.catalog-multi p button { margin-left:.5rem; color:var(--color-primary); font-weight:550; cursor:pointer; }
 </style>

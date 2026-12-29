@@ -425,10 +425,10 @@ onMounted(loadAll)
         <button type="button" data-action="tab-supervisor" :aria-pressed="tab==='SUPERVISOR'" @click="selectTab('SUPERVISOR')">导师<b v-if="!loading && !listError">{{supervisors.length}}</b></button>
         <button type="button" data-action="tab-eligibility" :aria-pressed="tab==='ELIGIBILITY'" @click="selectTab('ELIGIBILITY')">送审资格<b v-if="!loading && !listError">{{eligibilities.length}}</b></button>
       </div>
-      <p v-if="actionError && !formMode" role="alert">{{actionError}}</p>
-      <p v-if="feedback" role="status" class="feedback">{{feedback}}</p>
-      <p v-if="loading" role="status">正在加载成员与资格…</p>
-      <div v-else-if="listError" role="alert"><p>{{ feedback ? '名单刷新失败，无需重复提交。' : '名单加载失败。' }}{{ listError }}</p><button type="button" @click="loadAll">重新加载名单</button></div>
+      <p v-if="actionError && !formMode" class="work-note danger" role="alert">{{actionError}}</p>
+      <p v-if="feedback" role="status" class="work-note success">{{feedback}}</p>
+      <p v-if="loading" class="work-empty" role="status">正在加载成员与资格…</p>
+      <div v-else-if="listError" class="work-note danger" role="alert"><p>{{ feedback ? '名单刷新失败，无需重复提交。' : '名单加载失败。' }}{{ listError }}</p><button type="button" @click="loadAll">重新加载名单</button></div>
       <template v-else>
         <div v-if="!invalidBatch" ref="filters" class="work-filters" tabindex="-1">
           <template v-if="tab === 'ELIGIBILITY'">
@@ -463,7 +463,7 @@ onMounted(loadAll)
           </div>
         </div>
         <template v-if="tab !== 'ELIGIBILITY'">
-          <p v-if="visibleMembers.length === 0" class="empty">{{ query || unassignedOnly ? '没有符合条件的成员' : '暂无成员' }}</p>
+          <p v-if="visibleMembers.length === 0" class="work-empty">{{ query || unassignedOnly ? '没有符合条件的成员' : '暂无成员' }}</p>
           <div v-else class="people" :class="{supervisors:tab==='SUPERVISOR'}">
           <div class="work-columns"><span>姓名 / 成员编号</span><span>{{tab==='STUDENT' ? '账号 / 所属学院' : '账号'}}</span><span v-if="tab==='STUDENT'">开放批次</span><span>状态</span><span>操作</span></div>
           <ul class="rows">
@@ -493,13 +493,13 @@ onMounted(loadAll)
             </li>
           </ul></div>
         </template>
-        <div v-else-if="invalidBatch" class="work-filters" role="alert">
+        <div v-else-if="invalidBatch" class="work-note danger" role="alert">
           未找到可查看的批次，请核对链接。
           <button type="button" data-clear-roster @click="setRosterBatch('')">查看全部批次</button>
         </div>
         <template v-else>
-          <p v-if="!closedBatch && !availableBatches.length" class="hint">当前没有可建立资格的批次。</p>
-          <p v-if="!roster.length" class="empty">{{eligibilities.length?'没有符合条件的资格':'暂无送审资格。'}}</p>
+          <p v-if="!closedBatch && !availableBatches.length" class="work-note">当前没有可建立资格的批次。</p>
+          <p v-if="!roster.length" class="work-empty">{{eligibilities.length?'没有符合条件的资格':'暂无送审资格。'}}</p>
           <div v-else class="roster">
             <div class="work-columns"><span>学生 / 学号</span><span>批次</span><span>导师</span><span>学位类型</span><span>资格 / 批次状态</span><span>操作</span></div>
             <ul class="rows">
@@ -527,8 +527,11 @@ onMounted(loadAll)
     <template #modal>
       <div v-if="formMode" class="dialog-backdrop" @click.self="closeForm">
         <section ref="modal" class="form-dialog" @keydown.esc="closeForm" role="dialog" aria-modal="true" aria-label="成员与资格操作">
-          <h2>{{ formMode === 'create-member' ? '新增成员' : formMode === 'edit-member' ? '编辑成员' : formMode === 'reset' ? '重置密码' : formMode === 'disable' ? '停用成员' : '建立送审资格' }}</h2>
-          <p v-if="formMode === 'disable'">确认停用 {{ selectedMember?.display_name }}（{{ selectedMember?.username }}）？停用后将无法使用该成员身份登录。</p>
+          <h2>{{ formMode === 'create-member' ? '新增成员' : formMode === 'edit-member' ? '编辑成员' : formMode === 'reset' ? '重置密码' : formMode === 'disable' ? '停用账号' : '建立送审资格' }}</h2>
+          <div v-if="formMode === 'disable' && selectedMember" id="disable-target" class="reset-target">
+            <strong>{{ authStore.user?.tenantCode || '本校' }} · {{ selectedMember.display_name }}（{{ selectedMember.username }}）</strong>
+            <p>停用后，该账号在所有设备上的登录将失效，也不能再次登录。论文和送审资格记录保留，可在名单中重新启用。</p>
+          </div>
           <div v-if="formMode === 'reset' && selectedMember" id="reset-target" class="reset-target">
             <strong>{{ authStore.user?.tenantCode || '本校' }} · {{ selectedMember.display_name }}（{{ selectedMember.username }}）</strong>
             <p>请先核实成员身份。重置后，该成员在所有设备上的登录将失效，需使用新密码重新登录。</p>
@@ -577,7 +580,7 @@ onMounted(loadAll)
               </span>
             </label>
             <label>学生<select v-model="eligibilityForm.studentId" data-field="eligibility-student" :disabled="saving || !!selectedMember"><option value="">请选择</option><option v-for="row in studentOptions" :key="row.membership_id" :value="row.membership_id">{{ row.display_name }} · {{ row.external_id }}</option></select></label>
-            <p v-if="!studentOptions.length" class="hint">该批次没有可新增的学生。暂停的资格可在名单中恢复。</p>
+            <p v-if="!studentOptions.length" class="work-note">该批次没有可新增的学生。暂停的资格可在名单中恢复。</p>
             <p v-if="overlapsOpenBatch(eligibilityForm.batchId, eligibilityForm.studentId)" class="overlap" role="status">
               学生仍在{{assignmentLabel(eligibilityForm.studentId)}}。可以预分配，但原批次关闭新增前，本批不能开放。暂停资格不会解除占用。
             </p>
@@ -589,10 +592,10 @@ onMounted(loadAll)
             <input v-model="password" data-field="password" type="password" autocomplete="new-password" minlength="12"
               :aria-describedby="formMode === 'reset' ? 'reset-target' : undefined">
           </label>
-          <p v-if="actionError" role="alert">{{ actionError }}</p>
+          <p v-if="actionError" class="work-note danger" role="alert">{{ actionError }}</p>
           <div class="actions">
             <button type="button" :disabled="saving" @click="closeForm">取消</button>
-            <button v-if="formMode === 'disable' && selectedMember" type="button" data-action="confirm-disable" :disabled="saving" @click="changeMemberStatus(selectedMember)">确认停用</button>
+            <button v-if="formMode === 'disable' && selectedMember" type="button" data-action="confirm-disable" :disabled="saving" @click="changeMemberStatus(selectedMember)">停用账号</button>
             <button v-else-if="formMode === 'create-member'" type="button" data-action="submit-member" :disabled="saving" @click="submitMember">建立成员</button>
             <button v-else-if="formMode === 'edit-member'" type="button" data-action="submit-edit" :disabled="saving" @click="submitEdit">保存信息</button>
             <button v-else-if="formMode === 'reset'" type="button" data-action="submit-reset" :disabled="saving" @click="submitReset">确认重置</button>
@@ -605,37 +608,71 @@ onMounted(loadAll)
 </template>
 
 <style scoped>
-.members-page {display:grid;gap:1rem;grid-template-columns:minmax(0,1fr);}
-.people {--columns:1fr 1fr 1.4fr 5rem minmax(16rem,1.45fr)}
-.people.supervisors {--columns:1fr 1fr 5rem minmax(13rem,1fr)}
-.roster {--columns:1fr 1.6fr 1fr 1fr 6.5rem 6rem}
-.work-badge.seat-status {text-align:center;min-width:5.4rem}
-.seat-status small {color:inherit;font-size:.75rem}
-.work-filters {position:sticky;top:0;z-index:1;background:white;padding-block:.35rem}
-.work-filters label,.pager {display:flex;align-items:center;gap:.45rem}
-.pager {margin-left:auto;font-variant-numeric:tabular-nums}
-.pager button {padding:.55rem}
-.pager svg {width:1rem;height:1rem}
-.pager select {height:2rem;padding:0 .45rem}
-.student-seats {display:block;color:var(--color-primary);cursor:pointer;font-size:.8125rem;margin-top:.15rem}
-.student-seats:hover {text-decoration:underline}
-.scope {font-weight:600}
-.work-filters input {accent-color:var(--color-primary)}
-.work-filters button {color:var(--color-primary);cursor:pointer}
-.college-note {margin:0;font-size:.875rem;color:var(--color-text-secondary)}
-.college-note button {color:var(--color-primary);text-decoration:underline;cursor:pointer}
-.form-dialog .overlap,.work-row .overlap {font-size:.8125rem;color:#864511;line-height:1.6}
-.form-dialog .overlap {margin:0}
-/* Keep the native picker and let the selected batch name wrap above its code. */
-.batch-choice {position:relative;display:grid;grid-template-columns:minmax(0,1fr) 1rem;gap:.5rem;align-items:center;padding:.55rem;border:1px solid #b8c8d2;border-radius:.25rem}
-.batch-choice select {position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer}
-.batch-choice:focus-within {outline:2px solid var(--color-primary);outline-offset:2px}
-.batch-choice strong {font-size:.875rem;color:var(--color-text-primary)}
-.batch-choice small {display:block;font-size:inherit;margin-top:.15rem}
-.reset-target {font-size:.875rem;overflow-wrap:anywhere}
-.reset-target p {margin:.375rem 0 0;color:var(--color-text-secondary);line-height:1.6}
-.form-dialog select,.form-dialog label,.members-page {max-width:100%;min-width:0;overflow-wrap:anywhere}
-.form-dialog .actions button:last-child{background:var(--color-primary);color:white}
-.form-dialog .actions button[data-action=confirm-disable] {background:var(--color-danger);border-color:var(--color-danger)}
-.actions{display:flex;gap:.45rem;flex-wrap:wrap}.actions button{border:1px solid #b8cbd9;border-radius:.25rem;background:#fff;color:#1b4f8a;padding:.4rem .65rem}.empty,.hint{padding:.9rem;border:1px dashed #cbd7df;color:#687681}.hint{border-style:solid;background:#f7fafc}.feedback{color:#28642d}.dialog-backdrop{position:fixed;inset:0;z-index:30;display:grid;place-items:center;background:#152b3c99;padding:1rem}.form-dialog{display:grid;gap:.75rem;width:min(34rem,100%);max-height:90vh;overflow:auto;padding:1.4rem;background:#fff;border-radius:.5rem}.form-dialog h2{margin:0}.form-dialog label{display:grid;gap:.25rem;font-size:.78rem;color:#435461}.form-dialog input,.form-dialog select{padding:.55rem;border:1px solid #b8c8d2;border-radius:.25rem;font:inherit}.form-dialog .actions{justify-content:flex-end;margin-top:.5rem}button:disabled{opacity:.55;cursor:not-allowed}
+.members-page { display:grid; grid-template-columns:minmax(0,1fr); gap:1rem; min-width:0; max-width:100%; font-variant-numeric:tabular-nums; }
+.people { --columns:1fr 1fr 1.4fr 5rem minmax(16rem,1.45fr); }
+.people.supervisors { --columns:1fr 1fr 5rem minmax(13rem,1fr); }
+.roster { --columns:1fr 1.6fr 1fr 1fr 6.5rem 6rem; }
+.work-badge.seat-status { min-width:5.5rem; text-align:center; }
+.seat-status small { margin:0; color:inherit; font-size:.75rem; font-weight:400; }
+
+/* 筛选与翻页吸附在名单上方 */
+.work-filters { position:sticky; z-index:1; top:0; padding-block:.35rem; background:var(--color-bg); }
+.work-filters label, .pager { display:flex; align-items:center; gap:.45rem; }
+.work-filters label { cursor:pointer; }
+.work-filters input { accent-color:var(--color-primary); }
+.work-filters button { min-height:2rem; color:var(--color-primary); font-weight:550; cursor:pointer; }
+.work-filters button:enabled:hover { color:var(--color-primary-active); text-decoration:underline; text-underline-offset:.25em; }
+.scope { color:var(--color-text-strong); font-weight:600; }
+.pager { margin-left:auto; }
+.pager button { display:grid; place-items:center; width:2rem; height:2rem; border:1px solid var(--color-border-strong); border-radius:var(--radius-sm); transition:border-color var(--duration-fast); }
+.pager button:enabled:hover { border-color:var(--color-border-hover); }
+.pager svg { width:1rem; height:1rem; }
+.pager select { height:2rem; padding:0 .45rem; }
+.student-seats { display:block; margin-top:.125rem; color:var(--color-primary); font-size:.8125rem; cursor:pointer; }
+.student-seats:hover { text-decoration:underline; text-underline-offset:.25em; }
+.overlap { color:var(--color-warning); font-size:.8125rem; line-height:1.6; }
+.work-row small.overlap { color:var(--color-warning); }
+button:disabled { opacity:.55; cursor:not-allowed; }
+
+/* 成员与资格表单 */
+.dialog-backdrop { position:fixed; z-index:30; inset:0; display:grid; grid-template-columns:minmax(0,1fr); place-items:center; padding:1rem; background:var(--color-overlay); }
+.form-dialog { display:grid; grid-template-columns:minmax(0,1fr); gap:.875rem; width:min(32rem,100%); max-height:90dvh; overflow:auto; padding:1.25rem 1.5rem; border:1px solid var(--color-border); border-radius:var(--radius-md); background:var(--color-bg); box-shadow:var(--shadow-lg); color:var(--color-text-body); font-size:.875rem; font-variant-numeric:tabular-nums; }
+.form-dialog h2 { margin:0; color:var(--color-text-strong); font-size:1.125rem; font-weight:600; }
+.form-dialog label { display:grid; gap:.375rem; min-width:0; max-width:100%; color:var(--color-text-primary); font-size:.8125rem; font-weight:550; overflow-wrap:anywhere; }
+.form-dialog :is(input,label > select) { min-width:0; max-width:100%; min-height:var(--control-height); padding:.375rem .75rem; border:1px solid var(--color-border-strong); border-radius:var(--radius-sm); background:var(--color-bg); color:var(--color-text-primary); font-size:.875rem; font-weight:400; transition:border-color var(--duration-fast); }
+.form-dialog :is(input,label > select):enabled:hover { border-color:var(--color-border-hover); }
+.form-dialog :is(input,label > select):focus-visible { border-color:var(--color-focus); outline-offset:0; }
+.form-dialog :is(input,label > select):disabled { background:var(--color-fill); color:var(--color-text-secondary); opacity:1; }
+.college-note { margin:0; color:var(--color-text-secondary); }
+.college-note button { color:var(--color-primary); text-decoration:underline; text-underline-offset:.2em; cursor:pointer; }
+/* 保留原生选择器，所选批次名称可换行，代码在下一行 */
+.batch-choice { position:relative; display:grid; grid-template-columns:minmax(0,1fr) 1rem; gap:.5rem; align-items:center; min-height:var(--control-height); padding:.375rem .75rem; border:1px solid var(--color-border-strong); border-radius:var(--radius-sm); font-size:.875rem; font-weight:400; transition:border-color var(--duration-fast); }
+.batch-choice:hover { border-color:var(--color-border-hover); }
+.batch-choice:focus-within { border-color:var(--color-focus); outline:2px solid var(--color-focus); }
+.batch-choice select { position:absolute; inset:0; width:100%; height:100%; opacity:0; cursor:pointer; }
+.batch-choice svg { color:var(--color-text-tertiary); }
+.batch-choice strong { color:var(--color-text-primary); font-weight:550; }
+.batch-choice small { display:block; margin-top:.125rem; color:var(--color-text-secondary); font-size:.8125rem; }
+.reset-target { padding:.75rem 1rem; border:1px solid var(--color-border); border-radius:var(--radius-sm); background:var(--color-surface-header); overflow-wrap:anywhere; }
+.reset-target strong { color:var(--color-text-strong); font-weight:600; }
+.reset-target p { margin:.375rem 0 0; line-height:1.65; }
+.actions { display:flex; flex-wrap:wrap; justify-content:flex-end; gap:.625rem; margin-top:.25rem; }
+.actions button { min-height:2.5rem; padding:0 1rem; border:1px solid var(--color-border-strong); border-radius:var(--radius-sm); background:var(--color-bg); color:var(--color-text-body); font-weight:550; cursor:pointer; transition:background-color var(--duration-fast),border-color var(--duration-fast); }
+.actions button:enabled:hover { border-color:var(--color-border-hover); background:var(--color-surface-hover); }
+.actions button:last-child { border-color:var(--color-primary); background:var(--color-primary); color:var(--color-text-inverse); }
+.actions button:last-child:enabled:hover { border-color:var(--color-primary-hover); background:var(--color-primary-hover); }
+.actions button[data-action=confirm-disable] { border-color:var(--color-danger); background:var(--color-danger); }
+.actions button[data-action=confirm-disable]:enabled:hover { border-color:var(--color-danger-hover); background:var(--color-danger-hover); }
+@media(max-width:900px) {
+  .rows .work-row:first-child { border-top:1px solid var(--color-border); }
+  .work-filters button, .pager :is(button,select) { min-height:2.5rem; }
+  .pager button { width:2.5rem; }
+  .student-seats { min-height:2.5rem; }
+  .roster [data-label] small:not(.overlap) { margin-left:5rem; }
+}
+@media(max-width:640px) {
+  .form-dialog { padding:1rem; }
+  .form-dialog :is(input,label > select), .batch-choice { min-height:var(--control-height-touch); font-size:1rem; }
+  .actions button { flex:1; }
+}
 </style>

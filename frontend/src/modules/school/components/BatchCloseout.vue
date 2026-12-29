@@ -66,15 +66,15 @@ function actionLabel(group: Group, row: CloseoutItem) {
     <h3>{{ batchName || '批次收尾核对' }} <small>全部年份</small></h3>
     <button v-if="data" type="button" @click="refresh++">刷新清单</button>
   </header>
-  <p v-if="error" role="alert">清单加载失败 <button type="button" @click="refresh++">重试</button></p>
+  <p v-if="error" class="work-note danger" role="alert">清单加载失败 <button type="button" @click="refresh++">重试</button></p>
   <p v-else-if="!data" role="status">正在核对本批事项…</p>
   <template v-else>
     <div ref="tabs" class="work-tabs" role="group" aria-label="收尾事项">
       <button v-for="(label,key) in labels" :key="key" type="button"
-        :aria-pressed="selected === key" @click="selectGroup(key)">{{ label }} · {{ data[key].length }}</button>
+        :aria-pressed="selected === key" @click="selectGroup(key)">{{ label }}<span class="sr-only"> · </span><b>{{ data[key].length }}</b></button>
     </div>
-    <p>{{ hints[selected] }}</p>
-    <p v-if="!data[selected].length" role="status">{{ selected === 'not_started' ? '没有尚未建稿的有效学生' : '没有' + labels[selected] }}</p>
+    <p :class="{ blocking: selected === 'unpublished' && data.unpublished.length }">{{ hints[selected] }}</p>
+    <p v-if="!data[selected].length" class="none" role="status">{{ selected === 'not_started' ? '没有尚未建稿的有效学生' : '没有' + labels[selected] }}</p>
     <ul v-else-if="selected === 'not_started'">
       <li v-for="student in data.not_started" :key="student.student_no" class="entry">
         <span>{{ student.student_name }} · {{ student.student_no }}</span>
@@ -92,24 +92,32 @@ function actionLabel(group: Group, row: CloseoutItem) {
   </template>
 </section></template>
 <style scoped>
-.closeout {grid-column:1/-1;min-width:0;padding:.8rem 1rem;background:#f4f8fc;border-left:3px solid var(--color-primary);overflow-wrap:anywhere}
-.closeout header,.entry {display:flex;align-items:center;justify-content:space-between;gap:.75rem}
-.closeout h3 {margin:0;font-size:.95rem;font-weight:600}
-.closeout small,.closeout p {font-size:.82rem;color:var(--color-text-secondary);font-weight:400}
-.closeout small {white-space:nowrap;margin-left:.35rem}
-.closeout header button,.closeout p button {flex:none;border:1px solid var(--color-border);border-radius:.25rem;background:var(--color-bg);color:var(--color-primary);padding:.4rem .65rem;cursor:pointer}
-.closeout p {margin:.6rem 0}
-.closeout ul {margin:0;padding:0;list-style:none;background:var(--color-bg)}
-.closeout li+li {border-top:1px solid var(--color-border)}
-.entry {padding:.65rem .75rem;font-size:.875rem}
-.entry span:last-child {flex-shrink:0;max-width:42%;text-align:right}
-a.entry {color:var(--color-primary)}
-a.entry:hover span:first-child {text-decoration:underline}
-@media(max-width:760px){
-  .closeout {padding:.65rem}
-  .closeout .work-tabs {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 .25rem;margin-top:.3rem}
-  .closeout .work-tabs button {min-height:2.5rem}
-  .entry {padding:.6rem;flex-direction:column;align-items:flex-start;gap:.25rem}
-  .entry span:last-child {max-width:none;text-align:left;font-size:.82rem}
+.closeout { grid-column:1/-1; min-width:0; padding:.875rem 1rem 1rem; border-bottom:1px solid var(--color-border); background:var(--color-surface-header); box-shadow:inset 2px 0 var(--color-primary); font-variant-numeric:tabular-nums; overflow-wrap:anywhere; }
+.closeout header, .entry { display:flex; align-items:center; justify-content:space-between; gap:.75rem; }
+.closeout h3 { margin:0; color:var(--color-text-strong); font-size:.9375rem; font-weight:600; }
+.closeout :is(small,p:not(.work-note)) { color:var(--color-text-secondary); font-size:.8125rem; font-weight:400; }
+.closeout small { margin-left:.35rem; white-space:nowrap; }
+.closeout header button { flex:none; min-height:2rem; padding:0 .75rem; border:1px solid var(--color-border-strong); border-radius:var(--radius-sm); background:var(--color-bg); color:var(--color-primary); font-size:.8125rem; font-weight:550; cursor:pointer; transition:border-color var(--duration-fast); }
+.closeout header button:hover { border-color:var(--color-border-hover); }
+.closeout p { margin:.625rem 0; line-height:1.6; }
+.closeout p.blocking { color:var(--color-warning); font-weight:550; }
+.closeout p.none, .closeout ul { margin:0; border:1px solid var(--color-border); border-radius:var(--radius-sm); background:var(--color-bg); }
+.closeout p.none { padding:.875rem; text-align:center; }
+.closeout ul { padding:0; list-style:none; }
+.closeout li + li { border-top:1px solid var(--color-border-subtle); }
+.entry { padding:.625rem .875rem; font-size:.875rem; }
+.entry small { font-family:var(--font-data); font-size:.75rem; }
+.entry span:last-child { flex-shrink:0; max-width:42%; color:var(--color-text-secondary); text-align:right; }
+a.entry { color:var(--color-text-strong); font-weight:550; }
+a.entry span:last-child { color:var(--color-primary); }
+a.entry:hover { background:var(--color-surface-hover); }
+a.entry:hover span:last-child { text-decoration:underline; text-underline-offset:.25em; }
+a.entry:focus-visible { outline-offset:-2px; }
+@media(max-width:760px) {
+  .closeout { padding:.75rem; }
+  .closeout .work-tabs { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:0 .5rem; margin-top:.25rem; }
+  .closeout .work-tabs button { font-size:.8125rem; text-align:left; }
+  .entry { flex-direction:column; align-items:flex-start; gap:.25rem; }
+  .entry span:last-child { max-width:none; font-size:.8125rem; text-align:left; }
 }
 </style>

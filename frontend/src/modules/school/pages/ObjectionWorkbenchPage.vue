@@ -7,6 +7,7 @@ import BlindRail from '@/components/app/BlindRail.vue'
 import PageHeader from '@/components/app/PageHeader.vue'
 import PortalLayout from '@/layouts/PortalLayout.vue'
 import ObjectionPublication from '@/modules/result/components/ObjectionPublication.vue'
+import PublicationSheet from '@/modules/result/components/PublicationSheet.vue'
 import ResultSummaryPanel from '@/modules/result/components/ResultSummaryPanel.vue'
 import ReviewOutcomeNotice from '@/modules/result/components/ReviewOutcomeNotice.vue'
 import AnonymousResultTable from '@/modules/result/components/AnonymousResultTable.vue'
@@ -82,6 +83,11 @@ async function openReply(id: string) {
   replies[id] = ''
   await nextTick()
   document.getElementById('reply-' + id)?.focus()
+}
+async function cancelReply(id: string) {
+  delete replies[id]
+  await nextTick()
+  document.getElementById('open-reply-' + id)?.focus()
 }
 
 const demoRows: ObjectionRow[] = [
@@ -173,12 +179,12 @@ function label(status: string) {
       <nav v-if="!demoEnabled && !targeted && !loading && !failed" class="work-tabs" aria-label="异议状态">
         <button v-for="s in states" :key="s" :aria-pressed="s===status" @click="status=s">{{label(s)}}<b>{{s ? matches.filter(r=>r.status===s).length : matches.length}}</b></button>
       </nav>
-      <p v-if="feedback" role="status">{{ feedback }}</p>
+      <p v-if="feedback" class="work-note success" role="status">{{ feedback }}</p>
       <section class="objection-table" aria-label="异议登记">
         <div class="work-columns" v-if="visible.length && !failed && !loading"><span>论文 / 学生</span><span>异议内容</span><span>状态</span><span>操作</span></div>
-        <p v-if="loading" role="status">正在加载异议…</p>
-        <p v-else-if="failed" role="alert">无法加载异议 <button type="button" @click="load">重试</button></p>
-        <p v-else-if="invalidTarget" role="alert">异议链接无效，请返回完整列表</p>
+        <p v-if="loading" class="work-empty" role="status">正在加载异议…</p>
+        <p v-else-if="failed" class="work-note danger" role="alert">无法加载异议 <button type="button" @click="load">重试</button></p>
+        <p v-else-if="invalidTarget" class="work-note danger" role="alert">异议链接无效，请返回完整列表</p>
         <p v-else-if="!visible.length" class="work-empty">{{ targeted ? '该异议不存在或不可见' : query || status ? '没有符合条件的异议' : '暂无异议' }}</p>
         <article v-for="row in (loading || failed ? [] : visible)" :key="row.id" class="work-row" :data-objection-status="row.status">
           <div>
@@ -194,36 +200,44 @@ function label(status: string) {
             </div>
             <small><time :datetime="row.created_at">{{ beijingTime(row.created_at) }}</time></small>
           </div>
-          <div>
+          <div class="content">
             <p><strong>理由</strong> {{ row.reason }}</p>
             <p v-if="row.request"><strong>诉求</strong> {{ row.request }}</p>
-            <p v-if="row.conclusion"><strong>结论</strong> {{ row.conclusion }}</p>
+            <p v-if="row.conclusion" class="conclusion"><strong>结论</strong> {{ row.conclusion }}</p>
           </div>
-          <mark class="work-badge" :class="{active:row.status==='RESOLVED'}">{{ label(row.status) }}</mark>
+          <mark class="work-badge" :class="{active:row.status==='RESOLVED',processing:row.status==='PROCESSING'}">{{ label(row.status) }}</mark>
           <div class="work-actions" v-if="!demoEnabled && row.status !== 'RESOLVED'">
             <button v-if="row.status === 'SUBMITTED'" type="button" class="primary" :disabled="!!pending" @click="handle(row, 'start')">受理</button>
-            <button v-if="!(row.id in replies)" type="button" :disabled="!!pending" @click="openReply(row.id)">办结</button>
+            <button v-if="!(row.id in replies)" :id="'open-reply-' + row.id" type="button" :disabled="!!pending" @click="openReply(row.id)">办结</button>
           </div>
           <section v-if="expanded === row" :id="'source-' + row.id" class="source" data-source-preview aria-label="异议对应的发布结果">
-            <p v-if="sourceError" role="alert">无法核对该版结果 <button type="button" @click="retry++">重试</button></p>
-            <p v-else-if="!publication" role="status">正在读取异议对应的第 {{ row.publication_no }} 版…</p>
-            <template v-else>
+            <p v-if="sourceError" class="work-note danger" role="alert">无法核对该版结果 <button type="button" @click="retry++">重试</button></p>
+            <p v-else-if="!publication" class="work-note" role="status">正在读取异议对应的第 {{ row.publication_no }} 版…</p>
+            <PublicationSheet v-else>
+              <template #title>
+                <h2>{{ row.thesis_title || '匿名评阅结果' }}</h2>
+                <p>异议对应的第 {{ row.publication_no }} 版匿名评阅结果 · 只读</p>
+              </template>
               <ResultSummaryPanel :average="publication.total" :conclusion="publication.items[0]?.recommendation?.trim() || '未填写评审建议'" published>
                 <ReviewOutcomeNotice audience="school" historical :outcome="publication.outcome"
                   :rule-version="publication.rule_snapshot.version" :publication="publication" />
               </ResultSummaryPanel>
               <AnonymousResultTable :rows="publication.items.map(toAnonymousResult)" summarized />
               <StudentScoreDimensions :dimensions="publicationDimensions(publication.rule_snapshot, publication.items)" />
-            </template>
+            </PublicationSheet>
           </section>
           <form v-if="row.id in replies" @submit.prevent="handle(row, 'resolve')">
-            <label><span>线下处理结论 · <ObjectionPublication :number="row.publication_no" /> · 确认办结后将向 {{ row.student_name || '该学生' }} 公开</span>
+            <label>
+              <span class="reply-heading"><strong>线下处理结论</strong> <ObjectionPublication :number="row.publication_no" /></span>
+              <small>确认办结后将向 {{ row.student_name || '该学生' }} 公开，不改变评分和已发布结果</small>
               <textarea :id="'reply-' + row.id" v-model="replies[row.id]" rows="3" required :disabled="pending === row.id" />
             </label>
-            <button type="button" :disabled="!!pending" @click="delete replies[row.id]">取消</button>
-            <button type="submit" :disabled="!!pending || !replies[row.id]?.trim()">确认办结</button>
+            <div class="work-actions">
+              <button type="button" :disabled="!!pending" @click="cancelReply(row.id)">取消</button>
+              <button type="submit" class="primary" :disabled="!!pending || !replies[row.id]?.trim()">确认办结</button>
+            </div>
           </form>
-          <p v-if="failedId === row.id" role="alert">提交失败，请核对最新状态后重试 <button type="button" @click="load">刷新列表</button></p>
+          <p v-if="failedId === row.id" class="work-note danger" role="alert">提交失败，请核对最新状态后重试 <button type="button" @click="load">刷新列表</button></p>
         </article>
       </section>
     </div>
@@ -233,21 +247,33 @@ function label(status: string) {
 <style scoped>
 .objection-page { display:grid; grid-template-columns:minmax(0,1fr); gap:1rem; }
 .objection-table { --columns:minmax(0,2fr) minmax(0,3fr) 5rem 8rem; }
-.objection-table a,.objection-table button {color:var(--color-primary);font-weight:550;cursor:pointer}
-.objection-table .primary { color:white; padding-inline:.8rem; border-radius:.35rem; }
-.edition { display:flex; flex-wrap:wrap; align-items:center; gap:0 .65rem; }
+.objection-table .work-row { align-items:start; }
+.objection-table .work-row > .work-actions { margin-top:-.25rem; }
+.objection-table a { color:var(--color-text-strong); font-weight:600; }
+.objection-table a:hover { color:var(--color-primary); text-decoration:underline; text-underline-offset:.25em; }
+.objection-table button { font-weight:550; cursor:pointer; }
+.objection-table button:not(.primary) { color:var(--color-primary); }
+.objection-table button:disabled { opacity:.55; cursor:default; }
+.edition { display:flex; flex-wrap:wrap; align-items:center; gap:0 .65rem; margin-top:.25rem; }
 .edition button { min-height:1.85rem; font-size:.8125rem; text-decoration:underline; text-underline-offset:.2em; }
-.source { grid-column:1/-1; display:grid; min-width:0; grid-template-columns:minmax(0,1fr); gap:.65rem; }
-article p { white-space:pre-wrap; line-height:1.7; }
-article p+p {margin-top:.3rem}
-.objection-table [role=alert] {padding:.8rem;color:#994426}
-.objection-page > [role=status] { color:#166c50; }
-form, [role='alert'] { grid-column: 1 / -1; }
-form { padding: .875rem; background: #f6f8fa; text-align: right; }
-label { display: grid; gap: .5rem; text-align: left; }
-textarea { padding:.6rem; font:inherit; resize:vertical; border:1px solid #c1d1e1; border-radius:.4rem; background:white; min-width:0; }
-form button { min-height:2.5rem; padding:0 .75rem; }
-.objection-table button[type='submit'] { margin-top:.5rem; background:var(--color-primary); color:white; border-radius:.35rem; }
-button:disabled { opacity: .55; cursor: default; }
-@media(max-width:900px){.objection-table {--columns:1fr auto}}
+.content p { max-width:42em; line-height:1.7; white-space:pre-wrap; }
+.content p + p { margin-top:.375rem; }
+.content strong { margin-right:.25rem; }
+.content .conclusion { padding-top:.375rem; border-top:1px solid var(--color-border-subtle); }
+.source, form, .work-row > [role=alert] { grid-column:1/-1; min-width:0; }
+form { display:grid; gap:.75rem; padding:.875rem 1rem; border:1px solid var(--color-border); border-radius:var(--radius-md); background:var(--color-surface-header); }
+label { display:grid; gap:.375rem; }
+.reply-heading { display:flex; align-items:baseline; flex-wrap:wrap; gap:.25rem .75rem; }
+.work-row label small { margin:0; }
+textarea { min-width:0; padding:.5rem .75rem; border:1px solid var(--color-border-strong); border-radius:var(--radius-sm); background:var(--color-bg); color:var(--color-text-primary); font:inherit; line-height:1.7; resize:vertical; transition:border-color var(--duration-fast); }
+textarea:enabled:hover { border-color:var(--color-border-hover); }
+textarea:focus-visible { border-color:var(--color-focus); outline-offset:0; }
+form .work-actions button { min-height:var(--control-height); }
+@media(max-width:900px) {
+  .objection-table { --columns:1fr auto; }
+  .objection-table .work-row > .work-actions { margin-top:.25rem; }
+  .edition button { min-height:2.5rem; }
+  form .work-actions { justify-content:flex-end; }
+  form .work-actions button { min-height:2.5rem; }
+}
 </style>

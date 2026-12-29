@@ -26,9 +26,14 @@ function date(value: string) { return new Intl.DateTimeFormat('sv-SE', { timeZon
   </section>
 </template>
 <style scoped>
-.time-scope { display: grid; gap: .4rem; padding: .8rem 1rem; background: #f4f7fa; border: 1px solid #dce3e9; }
-label { display: flex; gap: .8rem; align-items: center; font-size: .85rem; } select { padding: .35rem .7rem; } p { margin: 0; font-size: .75rem; color: #53636f; }
-.compact select { border:1px solid #cfd9e5; height:2.35rem; border-radius:.4rem; background:white; font-size:.875rem; cursor:pointer; }
-.compact p { max-width:15rem; margin-top:.2rem; color:#865219; }
-.compact p span { color:#53636f; }
+.time-scope { display: grid; gap: .4rem; padding: .8rem 1rem; border: 1px solid var(--color-border); border-radius: var(--radius-md); background: var(--color-surface-header); }
+label { display: flex; gap: .8rem; align-items: center; font-size: .875rem; }
+select { padding: .35rem .7rem; border: 1px solid var(--color-border-strong); border-radius: var(--radius-sm); background: var(--color-bg); cursor: pointer; transition: border-color var(--duration-fast); }
+select:enabled:hover { border-color: var(--color-border-hover); }
+select:focus-visible { border-color: var(--color-focus); outline-offset: 0; }
+select:disabled { opacity: .55; cursor: default; }
+p { margin: 0; color: var(--color-text-secondary); font-size: .8125rem; font-variant-numeric: tabular-nums; }
+.compact select { height: var(--control-height); font-size: .875rem; }
+.compact p { max-width: 15rem; margin-top: .2rem; color: var(--color-warning); }
+.compact p span { color: var(--color-text-secondary); }
 </style>

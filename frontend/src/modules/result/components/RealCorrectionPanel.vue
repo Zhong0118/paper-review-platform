@@ -66,6 +66,12 @@ const labels = computed<Record<PanelRow['status'], string>>(() => ({
   ACTIVATED: '更正已生效', SCHOOL_REJECTED: '学校未予确认',
   ROUND_CLOSED: '送审已结束',
 }))
+function tone(status: PanelRow['status']) {
+  if (status === 'REQUESTED' || status === 'AWAITING_SCHOOL') return 'attention'
+  if (status === 'APPROVED') return 'processing'
+  if (status === 'ACTIVATED') return 'active'
+  return status === 'REJECTED' || status === 'SCHOOL_REJECTED' ? 'danger' : ''
+}
 const noteLabels: Record<string,string> = {EXPERT_REQUEST:'申请理由', PLATFORM_DECISION:'平台意见', SCHOOL_DECISION:'学校意见'}
 const fieldLabels: Record<string, string> = { topicValue: '选题价值', literatureTheory: '文献与理论基础', methodology: '研究方法', innovation: '创新性', writingStandards: '写作与学术规范', resultsWorkload: '研究成果与工作量', recommendation: '评审建议', overallComment: '总体评价', issues: '主要问题', strengths: '主要优点', revisionAdvice: '修改建议', evaluations: '分项评价' }
 function fieldValue(value: unknown): string {
@@ -352,9 +358,9 @@ function draftAction(payload: ReviewScoreDraft, submit: boolean, ack?: CheckAck)
         {{ unpublished ? '确认更正后仍需发布。' : '确认后，学生和关联导师将看到更新的结果。' }}
       </p>
     </template>
-    <p v-if="notice" role="status">{{ notice }}</p>
-    <p v-if="loading" role="status">正在加载更正记录…</p>
-    <p v-if="error" role="alert">{{ error }} <button v-if="mode!=='platform'" type="button" :disabled="pending || loading" @click="load">刷新记录</button></p>
+    <p v-if="notice" class="work-note success" role="status">{{ notice }}</p>
+    <p v-if="loading" class="work-note" role="status">正在加载更正记录…</p>
+    <p v-if="error" class="work-note danger" role="alert">{{ error }} <button v-if="mode!=='platform'" type="button" :disabled="pending || loading" @click="load">刷新记录</button></p>
     <template v-if="ready">
       <nav v-if="mode==='platform'" class="work-tabs" aria-label="更正进度">
         <button :aria-pressed="!pendingOnly" :disabled="pending || loading || !!confirmation" @click="filter(query,false)">全部申请<b>{{rows.length}}</b></button>
@@ -368,7 +374,7 @@ function draftAction(payload: ReviewScoreDraft, submit: boolean, ack?: CheckAck)
           <strong>{{row.task_id.slice(0,8)}}</strong>
           <span class="excerpt">{{row.notes.find(n=>n.kind==='EXPERT_REQUEST')?.reason || '无申请说明'}}</span>
           <time :datetime="row.created_at">{{row.created_at ? new Date(row.created_at).toLocaleString('zh-CN',{hour12:false}) : '—'}}</time>
-          <span class="work-badge" :class="{active:row.status==='REQUESTED'}">{{labels[row.status]}}</span>
+          <span class="work-badge" :class="tone(row.status)">{{labels[row.status]}}</span>
           <span class="view">{{selectedId===row.id ? '当前申请' : row.status==='REQUESTED' ? '去审批' : '查看'}}</span>
         </button>
       </div>
@@ -385,14 +391,14 @@ function draftAction(payload: ReviewScoreDraft, submit: boolean, ack?: CheckAck)
         </template>
         <template v-else>
           <div v-if="mode === 'school'" class="record-info">
-            <strong>{{ labels[selected.status] }}</strong>
+            <strong class="work-badge" :class="tone(selected.status)">{{ labels[selected.status] }}</strong>
             <span v-if="selected.before && selected.revision">{{ changedFields.length }} 项变动</span>
             <details :key="selected.id">
               <summary>申请 {{ selected.id.slice(0, 8) }}</summary>
               任务 {{ selected.task_id.slice(0, 8) }} · 申请记录版本 {{ selected.version }}
             </details>
           </div>
-          <p v-else><span>{{ labels[selected.status] }}</span> · 申请记录版本 {{ selected.version }}</p>
+          <p v-else><span class="work-badge" :class="tone(selected.status)">{{ labels[selected.status] }}</span> · 申请记录版本 {{ selected.version }}</p>
           <p v-for="(note, index) in selected.notes" :key="index">{{ note.reason }}</p>
         </template>
         <table v-if="mode === 'school' && selected.before && selected.revision" class="comparison" aria-label="更正前后对照">
@@ -450,7 +456,7 @@ function draftAction(payload: ReviewScoreDraft, submit: boolean, ack?: CheckAck)
         <button class="primary" type="button" :disabled="pending || loading || !reason.trim()" @click="decide('decide', 'APPROVE')">批准更正</button>
       </div>
       <div v-if="mode === 'school' && selected?.status === 'AWAITING_SCHOOL' && !confirmation" class="work-actions school-actions">
-        <p v-if="!canCompare" role="alert">更正对照缺失或版本已变更，请刷新本篇结果后核对</p>
+        <p v-if="!canCompare" class="work-note warning" role="alert">更正对照缺失或版本已变更，请刷新本篇结果后核对</p>
         <button class="caution" type="button" :disabled="pending || loading || !canCompare || !reason.trim()" @click="decide('reject')">不予确认</button>
         <button class="primary" type="button" :disabled="pending || loading || !canCompare || !reason.trim()" @click="decide('activate')">{{ unpublished ? '确认更正（暂不发布）' : '确认更正并发布' }}</button>
       </div>
@@ -467,62 +473,96 @@ function draftAction(payload: ReviewScoreDraft, submit: boolean, ack?: CheckAck)
       </p>
       <p v-else-if="confirmation.action==='reject'">不予确认后，本次更正结束，原结果继续有效。</p>
       <p v-else>提交后等待学校确认，原结果在确认前继续有效。</p>
-      <button type="button" :disabled="pending" @click="act(confirmation.action, confirmation.target, confirmation.body)">确认操作</button>
+      <button type="button" :class="{ destructive: confirmation.action === 'reject' || confirmation.decision === 'REJECT' }" :disabled="pending" @click="act(confirmation.action, confirmation.target, confirmation.body)">确认操作</button>
       <button ref="returnButton" type="button" :disabled="pending" @click="cancelConfirmation">返回核对</button>
     </section>
   </section>
 </template>
 <style scoped>
-.correction-panel { display: grid; gap: .8rem; padding: 1rem; border: 1px solid #dce3e9; background: white; }
-.correction-panel h2, .correction-panel h3, .correction-panel p { margin: 0; }
-.correction-panel label { display: grid; gap: .5rem; }
-.correction-panel .confirm-baseline { display: flex; align-items: center; cursor: pointer }
-.correction-panel a { color: var(--color-primary); text-decoration: underline }
-.correction-panel > label :is(textarea,select) {border:1px solid #cfd9e5;background:white;border-radius:.4rem;padding:.65rem;max-width:100%;min-width:0}
-.correction-panel > label textarea {min-height:6rem}
-.correction-panel > button,.correction-panel .work-actions button,.confirmation button {justify-self:start;padding:.5rem .75rem;cursor:pointer;border-radius:.4rem}
-.correction-panel > button,.confirmation button {color:var(--color-primary)}
-.correction-panel button:disabled {cursor:default}
-.correction-panel > button:disabled {opacity:.55}
-.correction-panel > h2 {scroll-margin-top:1rem}
-.correction-panel > h2,.comparison thead th {font-weight:600;color:#192d43}
-.paper-name {font-size:.94rem;font-weight:600;overflow-wrap:anywhere}
-.paper-name small,.effect,.record-info {color:#52677f;font-weight:400;font-size:.82rem}
-.record-info {display:flex;align-items:baseline;flex-wrap:wrap;gap:.35rem 1rem}
-.record-info strong {color:#192d43}
-.school-actions {flex-wrap:wrap}
-.school-actions [role=alert] {flex-basis:100%;color:#993e21}
-.record-info summary,.comparison summary {cursor:pointer;color:var(--color-primary)}
-.comparison dl {display:grid;grid-template-columns:auto minmax(0,1fr);gap:.5rem 1rem;margin-top:.6rem}
-.comparison dt {color:#506278}
-.comparison dd {line-height:1.65}
-.comparison {width:100%;margin:.6rem 0;table-layout:fixed;border-collapse:collapse;overflow-wrap:anywhere;font-size:.875rem;text-align:left}
-.comparison th,.comparison td {vertical-align:top;border:1px solid #dce4ee;padding:.45rem .7rem;white-space:pre-wrap}
-.comparison th {font-weight:500;background:#f5f8fb}
-.comparison th:first-child {width:22%}
-.comparison small {display:block;color:var(--color-primary)}
-.comparison tr.changed td:last-child {background:#edf5ff;color:#184b80}
-.approvals {--columns:.75fr 2fr 1.2fr 1.05fr 4.5rem;background:none;border:0;padding:0;color:#344960;font-size:.9rem;grid-template-columns:minmax(0,1fr)}
-.approvals [role=alert] {color:#993e21}
-.request-list,.approvals .record {border:1px solid #dce4ee;border-radius:.5rem;background:white;overflow:auto}
-.request-list {max-height:max(13rem,38dvh)}
-.request-list .work-columns {position:sticky;top:0}
-.request-list .work-row {width:100%;text-align:left;cursor:pointer}
-.request-list [aria-pressed=true] {background:#edf5ff;box-shadow:inset 3px 0 var(--color-primary)}
-.view {text-align:right;color:var(--color-primary)}
-.excerpt {white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.approvals .record {padding:1rem;display:grid;gap:.65rem;overflow-wrap:anywhere}
-.approvals .record h2 {font-size:1rem;font-weight:600}
-.approvals details {color:#52677f;font-size:.84rem}
-.approvals summary {cursor:pointer}
-.confirmation button {margin-top:.5rem}
-.confirmation button:first-of-type {background:var(--color-primary);color:white}
-@media(max-width:900px){.request-list .work-row{padding-inline:.8rem}.view{display:none}}
-.confirmation {padding:1rem;border:1px solid #bb8b3b;background:#fff8ed;overflow-wrap:anywhere}
-@media (max-width: 700px) {
-  .comparison dl {grid-template-columns:minmax(0,1fr);gap:.25rem}
-  .comparison dt {font-weight:600}
-  .comparison th:first-child {width:25%}
-  .comparison th,.comparison td {padding:.4rem}
+.correction-panel { display:grid; grid-template-columns:minmax(0,1fr); gap:.875rem; padding:1rem; border:1px solid var(--color-border); border-radius:var(--radius-md); background:var(--color-bg); font-variant-numeric:tabular-nums; }
+.correction-panel :is(h2,h3,p) { margin:0; }
+.correction-panel label { display:grid; gap:.5rem; }
+.correction-panel .confirm-baseline { display:flex; align-items:center; cursor:pointer; }
+.confirm-baseline input { accent-color:var(--color-primary); }
+.correction-panel a { color:var(--color-primary); text-decoration:underline; text-underline-offset:.2em; }
+.correction-panel > label { color:var(--color-text-primary); font-size:.875rem; font-weight:550; }
+.correction-panel > label :is(textarea,select) { min-width:0; max-width:100%; padding:.5rem .75rem; border:1px solid var(--color-border-strong); border-radius:var(--radius-sm); background:var(--color-bg); color:var(--color-text-primary); font-weight:400; transition:border-color var(--duration-fast); }
+.correction-panel > label :is(textarea,select):enabled:hover { border-color:var(--color-border-hover); }
+.correction-panel > label :is(textarea,select):focus-visible { border-color:var(--color-focus); outline-offset:0; }
+.correction-panel > label :is(textarea,select):disabled { background:var(--color-fill); }
+.correction-panel > label textarea { min-height:6rem; line-height:1.7; resize:vertical; }
+.correction-panel > button, .correction-panel .work-actions button, .confirmation button { justify-self:start; min-height:var(--control-height); padding:.375rem .875rem; border-radius:var(--radius-sm); font-size:.875rem; font-weight:550; cursor:pointer; transition:background-color var(--duration-fast),border-color var(--duration-fast); }
+.correction-panel > button { color:var(--color-primary); }
+.correction-panel button:disabled { cursor:default; }
+.correction-panel > button:disabled, .confirmation button:disabled { opacity:.55; }
+.correction-panel > h2 { scroll-margin-top:1rem; color:var(--color-text-strong); font-size:1rem; font-weight:600; }
+.paper-name { color:var(--color-text-strong); font-size:.9375rem; font-weight:600; overflow-wrap:anywhere; }
+.paper-name small, .effect, .record-info { color:var(--color-text-secondary); font-size:.8125rem; font-weight:400; }
+.record { overflow-wrap:anywhere; }
+.record > p { margin-top:.5rem; line-height:1.7; }
+.record .work-badge { display:inline-block; }
+.record-info { display:flex; align-items:baseline; flex-wrap:wrap; gap:.375rem 1rem; }
+.record-info summary, .comparison summary { color:var(--color-primary); cursor:pointer; }
+:is(.record-info,.comparison) summary:hover { text-decoration:underline; text-underline-offset:.25em; }
+
+/* 更正前后对照：浅蓝只标出变动后的内容 */
+.comparison { width:100%; margin:.75rem 0; table-layout:fixed; border-collapse:collapse; font-size:.875rem; line-height:1.65; text-align:left; overflow-wrap:anywhere; }
+.comparison :is(th,td) { padding:.5rem .75rem; border:1px solid var(--color-border); vertical-align:top; white-space:pre-wrap; }
+.comparison th { background:var(--color-surface-header); color:var(--color-text-body); font-weight:500; }
+.comparison thead th { color:var(--color-text-strong); font-weight:600; }
+.comparison th:first-child { width:9.5rem; }
+.comparison th small { display:block; width:fit-content; margin-top:.25rem; padding:0 .375rem; border:1px solid var(--color-status-primary-border); border-radius:var(--radius-xs); background:var(--color-status-primary-bg); color:var(--color-status-primary-fg); font-size:.75rem; font-weight:550; line-height:1.25rem; }
+.comparison tr.changed td:last-child { background:var(--color-surface-selected); color:var(--color-primary-active); }
+.comparison dl { display:grid; grid-template-columns:auto minmax(0,1fr); gap:.5rem 1rem; margin-top:.625rem; }
+.comparison dt { color:var(--color-text-secondary); }
+
+/* 决定 */
+.school-actions { flex-wrap:wrap; }
+.school-actions [role=alert] { flex-basis:100%; }
+.correction-panel .work-actions button:hover:enabled { text-decoration:none; }
+.correction-panel .work-actions button.caution { border:1px solid var(--color-status-warning-border); background:var(--color-bg); }
+.correction-panel .work-actions button.caution:hover:enabled { background:var(--color-status-warning-bg); }
+.confirmation { padding:1rem; border:1px solid var(--color-status-warning-border); border-radius:var(--radius-md); background:var(--color-status-warning-bg); color:var(--color-text-primary); font-size:.875rem; line-height:1.65; overflow-wrap:anywhere; }
+.confirmation button { margin:.75rem .625rem 0 0; border:1px solid var(--color-border-strong); background:var(--color-bg); color:var(--color-primary); }
+.confirmation button:enabled:hover { border-color:var(--color-border-hover); background:var(--color-surface-hover); }
+.confirmation button:first-of-type { border-color:var(--color-primary); background:var(--color-primary); color:var(--color-text-inverse); }
+.confirmation button:first-of-type:enabled:hover { border-color:var(--color-primary-hover); background:var(--color-primary-hover); }
+.confirmation button.destructive:first-of-type { border-color:var(--color-danger); background:var(--color-danger); }
+.confirmation button.destructive:first-of-type:enabled:hover { border-color:var(--color-danger-hover); background:var(--color-danger-hover); }
+
+/* 平台审批：整页列表 */
+.approvals { --columns:.75fr 2fr 1.2fr 1.05fr 4.5rem; padding:0; border:0; background:none; color:var(--color-text-body); font-size:.875rem; }
+.request-list, .approvals .record { overflow:auto; border:1px solid var(--color-border); border-radius:var(--radius-md); background:var(--color-bg); }
+.request-list { max-height:max(13rem,38dvh); }
+.request-list .work-columns { position:sticky; top:0; }
+.request-list .work-row { width:100%; text-align:left; cursor:pointer; }
+.request-list .work-row:last-child { border-bottom:0; }
+.request-list .work-row strong { font-family:var(--font-data); font-size:.8125rem; }
+.request-list .work-row:focus-visible { outline-offset:-2px; }
+.request-list [aria-pressed=true] { background:var(--color-surface-selected); box-shadow:inset 2px 0 var(--color-primary); }
+.view { color:var(--color-primary); font-weight:550; text-align:right; }
+.excerpt { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.approvals .record { display:grid; gap:.625rem; padding:1rem; }
+.approvals .record > p { margin:0; }
+.approvals .record h2 { color:var(--color-text-strong); font-size:1rem; font-weight:600; }
+.approvals details { color:var(--color-text-secondary); font-size:.8125rem; }
+.approvals summary { cursor:pointer; }
+@media(max-width:900px) {
+  .request-list .work-row { padding-inline:.875rem; }
+  .view { display:none; }
+}
+/* 窄屏每项先列名称，更正前后并排 */
+@media(max-width:700px) {
+  .comparison, .comparison :is(thead,tbody) { display:block; }
+  .comparison { border:solid var(--color-border); border-width:1px 0 0 1px; }
+  .comparison tr { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); }
+  .comparison :is(th,td) { padding:.5rem .625rem; border-width:0 1px 1px 0; }
+  .comparison thead th:first-child { display:none; }
+  .comparison tbody th { display:flex; align-items:baseline; gap:.5rem; }
+  .comparison :is(tbody th,td[colspan]) { grid-column:1/-1; width:auto; }
+  .comparison th small { margin-top:0; }
+  .comparison dl { grid-template-columns:minmax(0,1fr); gap:.25rem; }
+  .comparison dt { font-weight:550; }
+  .correction-panel > button, .correction-panel .work-actions button, .confirmation button { min-height:2.5rem; }
 }
 </style>

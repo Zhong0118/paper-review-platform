@@ -145,15 +145,19 @@ void load()
   <section class="terms-page">
     <header class="work-tools">
       <h1>本校材料检测规则</h1>
-      <span v-if="loaded && !dirty && formatCode">检测码 {{ formatCode }}</span>
-      <RouterLink v-if="loaded && !dirty" class="work-link" to="/school/format-checks">前往格式检测</RouterLink>
-      <span v-if="loaded">版本 {{version}} {{dirty ? '· 未保存' : ''}}</span>
       <button data-reload-terms :disabled="busy" @click="load">重新加载</button>
       <button v-if="loaded" class="primary" data-save-terms :disabled="busy || !dirty" @click="save">保存检测规则</button>
     </header>
-    <p v-if="busy" role="status">正在处理…</p>
-    <p v-if="error" role="alert">{{error}}</p>
-    <p v-if="notice" role="status">{{notice}}</p>
+    <div v-if="loaded" class="rule-meta">
+      <span v-if="!dirty && formatCode">检测码 <code>{{ formatCode }}</code></span>
+      <span>版本 {{version}}</span>
+      <span v-if="dirty" class="work-badge attention">未保存</span>
+      <span v-if="dirty">保存后显示当前检测码</span>
+      <RouterLink v-else to="/school/format-checks">前往格式检测</RouterLink>
+    </div>
+    <p v-if="busy" class="work-note" role="status">正在处理…</p>
+    <p v-if="error" class="work-note danger" role="alert">{{error}}</p>
+    <p v-if="notice" class="work-note success" role="status">{{notice}}</p>
     <template v-if="loaded">
       <details ref="formatSection" class="format-section">
         <summary data-format-summary>论文格式要求 <span>{{ formatSummary }}</span></summary>
@@ -209,41 +213,63 @@ void load()
 </PortalLayout>
 </template>
 <style scoped>
-.terms-page {--columns: 1fr 8rem 1.5fr 3rem;display:grid;grid-template-columns:minmax(0,1fr);gap:1rem;color:#344960;font-size:.875rem}
-fieldset {min-width:0}
-.term-row {padding-block:.65rem}
-.term-row :is(input,select),.format-section :is(input:not([type=checkbox]),textarea) {min-width:0;width:100%;border:1px solid #cfd9e5;border-radius:.4rem;padding:.45rem .6rem;background:white}
-[role=alert] {color:#993e21}
-summary,.work-filters button:not([data-add-term]) {color:var(--color-primary);cursor:pointer}
-.work-filters details:not([open]) {margin-left:auto}
-.work-filters details[open] {flex-basis:100%;line-height:1.8;order:3}
-.format-section {padding-inline:1rem;background:white;border:1px solid #dce4ee;border-radius:.4rem}
-.format-section summary,h2 {font-size:.95rem;font-weight:600}
-.format-section summary {padding-block:.75rem}
-.format-section span,h2 span {margin-left:.5rem;color:#52677f;font-size:.82rem;font-weight:400}
-.format-section small {display:block;margin-top:.25rem;color:#52677f;font-size:.8rem}
-.format-section fieldset {display:grid;grid-template-columns:minmax(17rem, 1fr) minmax(16rem, 1.4fr);gap:.65rem 1.75rem;padding-bottom:.5rem}
-.format-options {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:.5rem .85rem}
-.format-options input:not([type=checkbox]),.texts textarea {display:block;margin-top:.3rem}
-.a4 {display:flex;gap:.5rem;align-items:center;cursor:pointer}
-.a4 input {width:1rem;height:1rem;accent-color:var(--color-primary)}
-.a4,.format-note,#format-error {grid-column:1/-1}
-.format-note {justify-content:space-between;color:#52677f;font-size:.82rem}
-.format-section :is(input,textarea)[aria-invalid=true] {border-color:#993e21}
+.terms-page { --columns:1fr 8rem 1.5fr 3rem; display:grid; grid-template-columns:minmax(0,1fr); gap:1rem; color:var(--color-text-body); font-size:.875rem; font-variant-numeric:tabular-nums; }
+fieldset { min-width:0; }
+summary, .rule-meta a, .work-filters button:not([data-add-term]) { color:var(--color-primary); cursor:pointer; }
+:is(summary,.rule-meta a,.work-filters button:not([data-add-term])):hover { color:var(--color-primary-active); }
+
+/* 当前规则：检测码供学生和批量预检核对 */
+.rule-meta { display:flex; align-items:center; flex-wrap:wrap; gap:.375rem 1.25rem; padding:.625rem 1rem; border:1px solid var(--color-border); border-radius:var(--radius-md); background:var(--color-surface-header); color:var(--color-text-secondary); font-size:.8125rem; }
+.rule-meta code { margin-left:.375rem; padding:.125rem .5rem; border:1px solid var(--color-status-primary-border); border-radius:var(--radius-xs); background:var(--color-status-primary-bg); color:var(--color-status-primary-fg); font-family:var(--font-data); font-size:.8125rem; font-weight:600; white-space:nowrap; user-select:all; }
+.rule-meta .work-badge { align-self:center; }
+.rule-meta a { margin-left:auto; font-weight:550; }
+.rule-meta a:hover { text-decoration:underline; text-underline-offset:.25em; }
+
+/* 格式要求 */
+.format-section { padding-inline:1rem; border:1px solid var(--color-border); border-radius:var(--radius-md); background:var(--color-bg); }
+.format-section summary, h2 { font-size:1rem; font-weight:600; }
+h2 { color:var(--color-text-strong); }
+.format-section summary { padding-block:.75rem; }
+:is(.format-section,h2) span { margin-left:.5rem; color:var(--color-text-secondary); font-size:.8125rem; font-weight:400; }
+.format-section small { display:block; margin-top:.25rem; color:var(--color-text-secondary); font-size:.8125rem; font-weight:400; }
+.format-section fieldset { display:grid; grid-template-columns:minmax(17rem,1fr) minmax(16rem,1.4fr); gap:.75rem 1.75rem; padding-block:.875rem .625rem; border-top:1px solid var(--color-border-subtle); }
+.format-section label { color:var(--color-text-primary); font-size:.8125rem; font-weight:550; }
+.format-options { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); align-content:start; gap:.625rem .875rem; }
+.format-options input:not([type=checkbox]), .texts textarea { display:block; margin-top:.375rem; }
+.a4 { display:flex; align-items:center; gap:.5rem; min-height:2rem; cursor:pointer; }
+.a4 input { width:1rem; height:1rem; accent-color:var(--color-primary); }
+.a4, .format-note, #format-error { grid-column:1/-1; }
+.format-note { justify-content:space-between; color:var(--color-text-secondary); font-size:.8125rem; }
+#format-error { color:var(--color-danger); }
+
+/* 词条 */
+:is(.term-row,.format-section) :is(input:not([type=checkbox]),select,textarea) { width:100%; min-width:0; min-height:var(--control-height); padding:.375rem .75rem; border:1px solid var(--color-border-strong); border-radius:var(--radius-sm); background:var(--color-bg); font-size:.875rem; font-weight:400; transition:border-color var(--duration-fast); }
+:is(.term-row,.format-section) :is(input,select,textarea):enabled:hover { border-color:var(--color-border-hover); }
+:is(.term-row,.format-section) :is(input:not([type=checkbox]),select,textarea):focus-visible { border-color:var(--color-focus); outline-offset:0; }
+:is(.term-row,.format-section) ::placeholder { color:var(--color-text-tertiary); opacity:1; }
+.format-section textarea { line-height:1.6; resize:vertical; }
+.format-section :is(input,textarea)[aria-invalid=true] { border-color:var(--color-danger); }
+.work-filters { margin-top:.5rem; }
+.work-filters details:not([open]) { margin-left:auto; }
+.work-filters details[open] { order:3; flex-basis:100%; color:var(--color-text-secondary); font-size:.8125rem; line-height:1.8; }
+.term-row { padding-block:.625rem; }
+.term-row:hover { background:none; }
+
 @media(max-width:900px) {
-  .format-section fieldset {grid-template-columns:minmax(0,1fr)}
-  .format-section {padding-inline:.75rem}
-  .format-section summary span {display:block;margin:.15rem 0 0 1rem}
-  .term-row {grid-template-columns:minmax(0,1fr) 6.5rem;padding-inline:0}
-  .terms-page .term-row > select,.terms-page .term-row > .work-actions {grid-column:2}
-  .terms-page .term-row > input {grid-column:1}
-  .term-row .work-actions {justify-content:flex-end}
+  .format-section fieldset { grid-template-columns:minmax(0,1fr); }
+  .format-section { padding-inline:.75rem; }
+  .format-section summary span { display:block; margin:.125rem 0 0 1rem; }
+  .term-row { grid-template-columns:minmax(0,1fr) 6.5rem; padding-inline:0; }
+  .terms-page .term-row > select, .terms-page .term-row > .work-actions { grid-column:2; }
+  .terms-page .term-row > input { grid-column:1; }
+  .term-row .work-actions { justify-content:flex-end; }
 }
-@media(max-width:540px) {
-  .terms-page header.work-tools {display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}
-  .terms-page header span {text-align:right}
-  .work-filters [data-filter-severity] {order:3}
-  .work-filters input[type=search] {flex:1 1 10rem;min-width:0}
-  .work-filters > span,.work-filters button:not([data-add-term]) {order:4}
+@media(max-width:640px) {
+  .rule-meta { padding-inline:.75rem; }
+  .rule-meta a { margin-left:0; }
+  .work-filters h2 { margin-right:auto; }
+  .work-filters [data-filter-severity] { order:3; }
+  .work-filters input[type=search] { flex:1 1 10rem; min-width:0; }
+  .work-filters > span, .work-filters button:not([data-add-term]) { order:4; }
 }
 </style>

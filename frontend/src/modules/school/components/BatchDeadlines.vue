@@ -58,42 +58,24 @@ async function submit() {
     /></label>
     <button type="submit" :disabled="busy">{{ busy ? '正在保存…' : '保存期限' }}</button>
     <small>留空表示不限期。只影响后续派单，逾期仅标记。</small>
-    <p v-if="error" role="alert">{{ error }}</p>
+    <p v-if="error" class="work-note danger" role="alert">{{ error }}</p>
   </form>
 </template>
 <style scoped>
-.clock {
-  grid-column: 1/-1;
-  display: flex;
-  gap: 0.8rem;
-  align-items: end;
-  flex-wrap: wrap;
-  padding-top: 0.8rem;
-}
-.clock label {
-  display: grid;
-  flex: 0 1 10rem;
-  min-width: 0;
-  gap: 0.25rem;
-}
-.clock input {
-  min-width: 0;
-  padding: .5rem .65rem;
-  background: var(--color-bg);
-  border: 1px solid var(--color-border);
-  border-radius: .35rem;
-}
-.clock button {
-  border-radius: .35rem;
-  background: var(--color-primary);
-  color: white;
-  padding: .55rem .8rem;
-  cursor: pointer;
-}
-.clock small {color:var(--color-text-secondary);align-self:center;font-size:.8125rem}
-.clock p {color:#9a302b;margin:0}
+.clock { display:flex; flex-wrap:wrap; align-items:end; grid-column:1/-1; gap:.75rem; padding-top:.875rem; }
+.clock label { display:grid; flex:0 1 10rem; gap:.375rem; min-width:0; color:var(--color-text-primary); font-size:.8125rem; font-weight:550; }
+.clock input { min-width:0; height:var(--control-height); padding:0 .75rem; border:1px solid var(--color-border-strong); border-radius:var(--radius-sm); background:var(--color-bg); font-size:.875rem; font-weight:400; font-variant-numeric:tabular-nums; transition:border-color var(--duration-fast); }
+.clock input:hover { border-color:var(--color-border-hover); }
+.clock input:focus-visible { border-color:var(--color-focus); outline-offset:0; }
+.clock input::placeholder { color:var(--color-text-tertiary); opacity:1; }
+.clock button { height:var(--control-height); padding:0 .875rem; border-radius:var(--radius-sm); background:var(--color-primary); color:var(--color-text-inverse); font-weight:550; cursor:pointer; transition:background-color var(--duration-fast); }
+.clock button:enabled:hover { background:var(--color-primary-hover); }
+.clock button:disabled { opacity:.55; cursor:default; }
+.clock small { line-height:var(--control-height); color:var(--color-text-secondary); font-size:.8125rem; }
+.clock p { flex-basis:100%; }
 @media(max-width:600px) {
-  .clock label {flex:1 1 40%}
-  .clock small {flex:1 1 55%}
+  .clock label { flex:1 1 40%; }
+  .clock :is(input,button) { height:2.5rem; }
+  .clock small { flex:1 1 55%; align-self:center; line-height:1.5; }
 }
 </style>

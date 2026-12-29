@@ -49,15 +49,17 @@ async function save(){if(!canPin.value)return;busy.value=true;error.value=''
     </template>
     <p v-else-if="!error && ['DRAFT','OPEN'].includes(batch.status)">暂无已发布的校内目录，当前沿用官方目录。可在<RouterLink to="/school/disciplines">本校送审学科</RouterLink>中发布校内专业目录。</p>
     <p v-else-if="!error">本批未固定校内目录，沿用官方目录。</p>
-    <p v-if="error" role="alert">{{error}} <button v-if="!versions.length" @click="load">重试</button></p>
+    <p v-if="error" class="work-note danger" role="alert">{{error}} <button v-if="!versions.length" @click="load">重试</button></p>
   </div>
 </template>
 <style scoped>
-.pin {display:grid;justify-items:start;gap:.65rem;padding-top:.85rem;overflow-wrap:anywhere}
-.pin p {margin:0}
-.pin label {min-width:0;max-width:100%}
-.pin select,.pin button {max-width:100%;padding:.45rem .65rem;border:1px solid var(--color-border);border-radius:.35rem;background:white}
-.pin button {cursor:pointer;color:var(--color-primary)}
-.pin button:disabled {cursor:not-allowed;opacity:.55}
-.pin a {color:var(--color-primary);text-decoration:underline}
+.pin { display:grid; justify-items:start; gap:.625rem; padding-top:.875rem; color:var(--color-text-body); line-height:1.6; font-variant-numeric:tabular-nums; overflow-wrap:anywhere; }
+.pin strong { color:var(--color-text-strong); font-weight:600; }
+.pin p:not(.work-note) { margin:0; color:var(--color-text-secondary); font-size:.8125rem; }
+.pin label { display:grid; gap:.375rem; min-width:0; max-width:100%; color:var(--color-text-primary); font-size:.8125rem; font-weight:550; }
+.pin :is(label > select,.pin > button) { max-width:100%; min-height:var(--control-height); padding:.375rem .75rem; border:1px solid var(--color-border-strong); border-radius:var(--radius-sm); background:var(--color-bg); font-size:.875rem; font-weight:400; cursor:pointer; transition:border-color var(--duration-fast); }
+.pin :is(label > select,.pin > button):enabled:hover { border-color:var(--color-border-hover); }
+.pin > button { color:var(--color-primary); font-weight:550; }
+.pin button:disabled { opacity:.55; cursor:not-allowed; }
+.pin a { margin-inline:.2em; color:var(--color-primary); text-decoration:underline; text-underline-offset:.2em; }
 </style>

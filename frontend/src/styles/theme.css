@@ -86,7 +86,7 @@
   /* 字体角色 */
   --font-display: 'Songti SC', 'STSong', 'SimSun', serif;
   --font-body: 'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', sans-serif;
-  --font-data: 'SFMono-Regular', 'Cascadia Code', 'Roboto Mono', monospace;
+  --font-data: 'SFMono-Regular', Menlo, 'Cascadia Code', Consolas, 'Roboto Mono', monospace;
 
   /* 字体层级 */
   --text-h1: 24px;

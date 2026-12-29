@@ -34,7 +34,7 @@ const updated = (value: string) => new Date(value).toLocaleString('zh-CN', { tim
         </button>
       </template>
       <span v-if="loading" role="status">正在加载指标…</span>
-      <span v-else-if="error" role="alert">{{ error }} <button type="button" data-retry-dashboard @click="$emit('retry')">重试指标</button></span>
+      <span v-else-if="error" class="failed" role="alert">{{ error }} <button type="button" data-retry-dashboard @click="$emit('retry')">重试指标</button></span>
     </div>
     <details v-if="data" @keydown.esc="($event.currentTarget as HTMLDetailsElement).open = false">
       <summary>统计详情</summary>
@@ -64,44 +64,46 @@ const updated = (value: string) => new Date(value).toLocaleString('zh-CN', { tim
 </template>
 
 <style scoped>
-.progress-summary { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); border: 1px solid #dce3e9; background: white; }
-.progress-summary > div, .progress-summary > button { padding: .9rem 1rem; border: 0; border-right: 1px solid #e3e8ec; background: white; text-align: left; }
-.progress-summary > :last-child { border-right: 0; }
-.progress-summary span, .progress-summary strong { display: block; }
-.progress-summary span, .scope-note, .distribution p, small { color: #687682; font-size: .75rem; }
-.progress-summary strong { margin: .15rem 0; color: #263744; font-family: var(--font-data); font-size: 1.5rem; }
-button { cursor: pointer; transition: transform .15s ease, background .15s ease; }
-button:hover { background: #eff6ff; transform: translateY(-2px); }
-button:active { transform: scale(.98); }
-button:focus-visible { outline: 2px solid #1b4f8a; outline-offset: 2px; }
-.distribution { border: 1px solid #dce3e9; background: white; padding: 1rem; animation: appear .18s ease; }
-h3 { font-size: 1rem; margin: 0; }
-.band { display: grid; grid-template-columns: 6rem 1fr 4rem; gap: 1rem; align-items: center; margin: .65rem 0; font-size: .8rem; }
-meter { width: 100%; height: 1rem; }
-meter::-webkit-meter-optimum-value { background: #2967a3; transition: width .2s ease; }
-@keyframes appear { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: translateY(0); } }
-@media (max-width: 620px) { .progress-summary { grid-template-columns: repeat(2, 1fr); } }
-@media (prefers-reduced-motion: reduce) { * { animation: none; transition: none; } }
-.dashboard { position:relative; border-bottom:1px solid #dce4ee; }
+.dashboard { position:relative; border-bottom:1px solid var(--color-border); font-variant-numeric:tabular-nums; }
 .tabs { margin-right:6rem; border:0; }
-.tabs button { white-space:nowrap; }
-.tabs button:hover { transform:none; background:none; color:var(--color-primary); }
-.list-note { display:flex; flex-wrap:wrap; gap:.25rem 1rem; padding:.5rem 0; color:#506278; font-size:.85rem; }
-.overdue { font-size:.85rem; color:#955211; white-space:nowrap; }
-details { color:#506278; font-size:.83rem; }
-summary { cursor:pointer; position:absolute; right:0; top:.85rem; }
-.info { padding-block:1rem; display:grid; grid-template-columns:minmax(16rem,2fr) 3fr; align-items:start; gap:1rem; }
-.scope-note { font-size:.84rem; line-height:1.8; color:#506278; }
+.tabs button { white-space:nowrap; cursor:pointer; }
+.tabs .failed { color:var(--color-danger); }
+.tabs .failed button { min-height:2rem; margin-left:.35rem; color:var(--color-primary); font-weight:550; text-decoration:underline; text-underline-offset:.2em; }
+.list-note { display:flex; flex-wrap:wrap; gap:.25rem 1rem; padding:.5rem 0; color:var(--color-text-secondary); font-size:.8125rem; }
+.overdue { color:var(--color-warning); font-weight:550; white-space:nowrap; }
+details { color:var(--color-text-secondary); font-size:.8125rem; }
+summary { position:absolute; top:.85rem; right:0; cursor:pointer; transition:color var(--duration-fast); }
+summary:hover { color:var(--color-primary); }
+.info { display:grid; grid-template-columns:minmax(16rem,2fr) 3fr; align-items:start; gap:1rem 1.5rem; padding-block:1rem; border-top:1px solid var(--color-border-subtle); }
+.scope-note { line-height:1.8; }
+.distribution { padding:1rem; border:1px solid var(--color-border); border-radius:var(--radius-md); background:var(--color-bg); }
+h3 { margin:0; color:var(--color-text-strong); font-size:1rem; font-weight:600; }
+.band { display:grid; grid-template-columns:5rem 1fr 3.5rem; align-items:center; gap:1rem; margin-top:.625rem; color:var(--color-text-body); }
+.band strong { font-weight:600; text-align:right; }
+/* 分数段只有一种颜色，低分不作警示 */
+meter { width:100%; height:.75rem; }
+meter::-webkit-meter-bar { height:.5rem; border:0; border-radius:var(--radius-xs); background:var(--color-border-subtle); }
+meter::-webkit-meter-optimum-value { background:var(--color-primary); }
+meter::-moz-meter-bar { background:var(--color-primary); }
 @media(max-width:900px) {
   .tabs { margin-right:0; display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:0; }
-  .tabs button { font-size:.82rem; }
+  .tabs button { font-size:.8125rem; }
   .tabs b { margin-left:.15rem; padding-inline:.25rem; }
   .tabs > span { grid-column:1/-1; }
   .info { grid-template-columns:minmax(0,1fr); }
-  summary { top:2.9rem; width:33.33%; text-align:center; line-height:2.9rem; }
+  summary { top:2.75rem; width:33.33%; text-align:center; line-height:2.75rem; }
 }
 @media(max-width:359px) {
   .tabs { grid-template-columns:repeat(2,minmax(0,1fr)); }
-  summary { top:5.8rem; width:50%; }
+  summary { top:5.5rem; width:50%; }
 }
+
+/* 仅演示模式 */
+.progress-summary { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); border:1px solid var(--color-border); border-radius:var(--radius-md); background:var(--color-bg); font-variant-numeric:tabular-nums; }
+.progress-summary > div { padding:.9rem 1rem; border-right:1px solid var(--color-border); }
+.progress-summary > :last-child { border-right:0; }
+.progress-summary :is(span,strong) { display:block; }
+.progress-summary span { color:var(--color-text-secondary); font-size:.75rem; }
+.progress-summary strong { margin:.15rem 0; color:var(--color-text-strong); font-size:1.5rem; }
+@media (max-width:620px) { .progress-summary { grid-template-columns:repeat(2,1fr); } }
 </style>

@@ -214,14 +214,27 @@ async function submitBatch() {
   }
 }
 
+// 关闭新增和归档不能撤回，先在对话框中核对批次与后果。
+const confirming = ref<{ row: ReviewBatch; action: 'CLOSE_SUBMISSIONS' | 'ARCHIVE' }>()
+const confirmDialog = ref<HTMLDialogElement>()
+async function askCommand(row: ReviewBatch, action: 'CLOSE_SUBMISSIONS' | 'ARCHIVE') {
+  if (busy.value || formMode.value || !row.allowed_actions.includes(action)) return
+  confirming.value = { row, action }
+  await nextTick()
+  confirmDialog.value?.showModal?.()
+}
+function dismissCommand() {
+  confirmDialog.value?.close?.()
+  confirming.value = undefined
+}
+function confirmCommand() {
+  const command = confirming.value
+  dismissCommand()
+  if (command) void runCommand(command.row, command.action)
+}
+
 async function runCommand(row: ReviewBatch, action: 'OPEN' | 'CLOSE_SUBMISSIONS' | 'ARCHIVE') {
   if (busy.value || formMode.value || !row.allowed_actions.includes(action)) return
-  if (action === 'CLOSE_SUBMISSIONS' && !window.confirm(
-    `确认关闭“${row.name}”的新增入口？关闭后不能重新开放。学生不能再新建论文，已有草稿仍可编辑和提交。`,
-  )) return
-  if (action === 'ARCHIVE' && !window.confirm(
-    `确认归档“${row.name}”？归档后不能重新开放。请核对收尾清单，未结异议和待确认的更正仍需单独办理。`,
-  )) return
   saving.value = true
   actionError.value = ''
   feedback.value = ''
@@ -278,14 +291,14 @@ onMounted(() => { void loadBatches(); void loadRule() })
       <template v-else>
         <details v-if="rule" class="rule-sheet" data-review-rule>
           <summary>评分规则 · {{rule.dimensions.length}} 个维度 · {{rule.dimensions.reduce((sum,item)=>sum+item.max_score,0)}} 分</summary>
-          <header><span>固定试点评审规则 · 只读</span><h2>{{ rule.version }}</h2></header>
+          <header><h2>{{ rule.version }}</h2><span>固定试点评审规则 · 只读</span></header>
           <p>目标专家数 {{ rule.required_experts }} · {{ rule.dimensions.reduce((sum, item) => sum + item.max_score, 0) }} 分</p>
           <div class="score-rules"><article v-for="item in rule.dimensions" :key="item.key" data-score-rule><strong>{{ item.label }}</strong><b>{{ item.max_score }} 分</b></article></div>
           <p>评分档位：{{ rule.bands.map(item => `${item.min}–${item.max} ${item.label}`).join('；') }}</p>
           <p>“修改后通过”是评分档位，不代表平台已验收修改稿。</p>
         </details>
-        <p v-else-if="ruleError" role="alert">评审规则加载失败：{{ ruleError }} <button type="button" @click="loadRule">重试</button></p>
-        <p v-else role="status">正在加载评审规则…</p>
+        <p v-else-if="ruleError" class="work-note danger" role="alert">评审规则加载失败：{{ ruleError }} <button type="button" @click="loadRule">重试</button></p>
+        <p v-else class="work-note" role="status">正在加载评审规则…</p>
         <section ref="editor" v-if="formMode" @keydown.esc="!saving && (formMode=null)" class="batch-form">
           <h2>{{ formMode === 'create' ? '建立批次' : '编辑批次 · ' + editing?.code }}</h2>
           <label v-if="formMode === 'create'">批次代码<input v-model="form.code" data-field="batch-code" autocomplete="off"></label>
@@ -294,11 +307,11 @@ onMounted(() => { void loadBatches(); void loadRule() })
           <label>结束时间（本地）<input v-model="form.endAt" data-field="end-at" type="datetime-local"></label>
           <div class="work-actions"><button type="button" :disabled="saving" @click="formMode = null">取消</button><button type="button" class="primary" data-action="submit-batch" :disabled="saving" @click="submitBatch">{{ saving ? '保存中…' : '保存批次' }}</button></div>
         </section>
-        <p v-if="actionError" role="alert">{{ actionError }}</p>
-        <p v-if="feedback" role="status" class="feedback">{{ feedback }}</p>
-        <p v-if="loading" role="status">正在加载批次…</p>
-        <p v-else-if="listError" role="alert">{{ listError }}</p>
-        <p v-else-if="rows.length === 0" class="empty">尚无送审批次，可建立首个批次。</p>
+        <p v-if="actionError" class="work-note danger" role="alert">{{ actionError }}</p>
+        <p v-if="feedback" role="status" class="work-note success">{{ feedback }}</p>
+        <p v-if="loading" class="work-empty" role="status">正在加载批次…</p>
+        <p v-else-if="listError" class="work-note danger" role="alert">{{ listError }}</p>
+        <p v-else-if="rows.length === 0" class="work-empty">尚无送审批次，可建立首个批次。</p>
         <p v-else-if="!filtered.length" class="work-empty">没有符合条件的批次 <button type="button" @click="search=status=''">清除筛选</button></p>
         <div v-else class="batch-list">
           <div class="work-columns"><span>批次名称 / 代码</span><span>状态</span><span>起止时间（本地）</span><span>任务期限</span><span>操作</span></div>
@@ -322,8 +335,8 @@ onMounted(() => { void loadBatches(); void loadRule() })
                 </button>
                 <button v-if="row.allowed_actions.includes('EDIT')" type="button" data-action="edit-batch" @click="openEdit(row)">编辑</button>
                 <button v-if="row.allowed_actions.includes('OPEN')" type="button" data-action="open-batch" @click="runCommand(row, 'OPEN')">开放</button>
-                <button v-if="row.allowed_actions.includes('CLOSE_SUBMISSIONS')" type="button" class="caution" data-action="close-batch" @click="runCommand(row, 'CLOSE_SUBMISSIONS')">关闭新增</button>
-                <button v-if="row.allowed_actions.includes('ARCHIVE')" type="button" class="caution" data-action="archive-batch" @click="runCommand(row, 'ARCHIVE')">归档</button>
+                <button v-if="row.allowed_actions.includes('CLOSE_SUBMISSIONS')" type="button" class="caution" data-action="close-batch" @click="askCommand(row, 'CLOSE_SUBMISSIONS')">关闭新增</button>
+                <button v-if="row.allowed_actions.includes('ARCHIVE')" type="button" class="caution" data-action="archive-batch" @click="askCommand(row, 'ARCHIVE')">归档</button>
               </div>
             </div>
             <Transition name="closeout">
@@ -348,59 +361,125 @@ onMounted(() => { void loadBatches(); void loadRule() })
             </Transition>
           </article>
         </div>
+        <dialog v-if="confirming" ref="confirmDialog" role="alertdialog" aria-labelledby="batch-command-title" aria-describedby="batch-command-effect" @cancel.prevent="dismissCommand">
+          <h2 id="batch-command-title">{{ confirming.action === 'ARCHIVE' ? '归档批次' : '关闭新增入口' }}</h2>
+          <p class="target"><strong>{{ confirming.row.name }}</strong><small>{{ confirming.row.code }} · {{ statusLabels[confirming.row.status] }}</small></p>
+          <ul v-if="confirming.action === 'ARCHIVE'" id="batch-command-effect">
+            <li>归档后不能重新开放</li>
+            <li>请先核对收尾清单，仍有未发布论文时无法归档</li>
+            <li>未结异议和待确认的更正不阻止归档，仍需单独办理</li>
+          </ul>
+          <ul v-else id="batch-command-effect">
+            <li>关闭后不能重新开放</li>
+            <li>学生不能再新建论文</li>
+            <li>已有草稿仍可编辑和提交</li>
+          </ul>
+          <footer>
+            <button type="button" autofocus data-action="cancel-batch-command" @click="dismissCommand">取消</button>
+            <button type="button" class="destructive" data-action="confirm-batch-command" @click="confirmCommand">{{ confirming.action === 'ARCHIVE' ? '确认归档' : '确认关闭新增' }}</button>
+          </footer>
+        </dialog>
       </template>
     </div>
   </PortalLayout>
 </template>
 
 <style scoped>
-.closeout-enter-active,.closeout-leave-active{transition:opacity .16s,transform .16s}.closeout-enter-from,.closeout-leave-to{opacity:0;transform:translateY(-4px)}
-.rules-page{display:grid;grid-template-columns:minmax(0,1fr);gap:1rem}.note{margin:0;padding:.8rem 1rem;border-left:4px solid #bd9a41;background:#fcf8ea;color:#5b4c2d;font-size:.78rem;line-height:1.5}.batch-form{display:grid;gap:.7rem;padding:1.1rem;border:1px solid #dce4ee;background:#f6f9fc;grid-template-columns:repeat(auto-fit,minmax(min(12rem,100%),1fr))}.batch-form h2{margin:0;font-size:1rem}.batch-form label{display:grid;gap:.25rem;font-size:.78rem}.batch-form input{padding:.55rem;border:1px solid #b8c8d2;border-radius:.25rem;font:inherit}.feedback{color:#28642d}.rule-sheet{padding:1rem}.rule-sheet h2{margin:.2rem 0}.score-rules{display:grid;grid-template-columns:repeat(6,1fr)}.score-rules article{display:grid;gap:.25rem;padding:.8rem;border-right:1px solid #e3e8ec}.score-rules strong{font-size:.72rem}.score-rules b{color:#1b4f8a;font-size:.75rem}button:disabled{opacity:.55;cursor:not-allowed}@media(max-width:950px){.score-rules{grid-template-columns:repeat(2,1fr)}}
+.rules-page { display:grid; grid-template-columns:minmax(0,1fr); gap:1rem; color:var(--color-text-body); font-size:.875rem; font-variant-numeric:tabular-nums; }
+button:disabled { opacity:.55; cursor:not-allowed; }
+summary { color:var(--color-primary); cursor:pointer; }
+summary:hover { color:var(--color-primary-active); }
+
+/* 工具栏 */
+.batch-filters { display:grid; grid-template-columns:minmax(0,1fr) auto; gap:.55rem; min-width:0; }
+.batch-filters label { position:relative; min-width:0; }
+.batch-filters svg, .refresh svg { width:1rem; height:1rem; }
+.batch-filters svg { position:absolute; left:.75rem; top:calc((var(--control-height) - 1rem) / 2); color:var(--color-text-tertiary); pointer-events:none; }
+.batch-filters input[type=search] { padding-left:2.2rem; }
+.work-tools .refresh { display:grid; place-items:center; width:var(--control-height); padding:0; }
+
+/* 评分规则：只读参考 */
+.rule-sheet { padding:.625rem 1rem; border:1px solid var(--color-border); border-radius:var(--radius-md); background:var(--color-surface-header); }
+.rule-sheet summary { font-weight:550; }
+.rule-sheet header { display:flex; align-items:baseline; flex-wrap:wrap; gap:.25rem .75rem; margin-top:.75rem; }
+.rule-sheet h2 { color:var(--color-text-strong); font-family:var(--font-data); font-size:.875rem; font-weight:600; }
+.rule-sheet :is(header span,p) { color:var(--color-text-secondary); font-size:.8125rem; line-height:1.7; }
+.score-rules { display:grid; grid-template-columns:repeat(6,minmax(0,1fr)); gap:1px; margin-block:.75rem; overflow:hidden; border:1px solid var(--color-border); border-radius:var(--radius-sm); background:var(--color-border-subtle); }
+.score-rules article { display:flex; flex-direction:column; justify-content:space-between; gap:.25rem; padding:.625rem .75rem; background:var(--color-bg); }
+.score-rules strong { color:var(--color-text-secondary); font-size:.8125rem; font-weight:400; }
+.score-rules b { color:var(--color-text-strong); font-weight:600; }
+
+/* 建立与编辑 */
+.batch-form { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(12rem,100%),1fr)); gap:.75rem 1rem; padding:1rem; border:1px solid var(--color-border); border-radius:var(--radius-md); background:var(--color-surface-header); }
+.batch-form :is(h2,.work-actions) { grid-column:1/-1; }
+.batch-form h2 { color:var(--color-text-strong); font-size:1rem; font-weight:600; }
+.batch-form label { display:grid; gap:.375rem; min-width:0; color:var(--color-text-primary); font-size:.8125rem; font-weight:550; }
+.batch-form input { width:100%; min-width:0; min-height:var(--control-height); padding:.375rem .75rem; border:1px solid var(--color-border-strong); border-radius:var(--radius-sm); background:var(--color-bg); font-size:.875rem; font-weight:400; transition:border-color var(--duration-fast); }
+.batch-form input:hover { border-color:var(--color-border-hover); }
+.batch-form input:focus-visible { border-color:var(--color-focus); outline-offset:0; }
+.batch-form .work-actions button { min-height:var(--control-height); }
+
+/* 批次 */
 .batch-list { --columns:minmax(0,1.3fr) 6.3rem minmax(9.5rem,1fr) 6.5rem 17rem; }
-.batch-list .work-row {padding-block:.75rem}
-.work-row .work-actions {gap:.25rem .8rem}
-.work-row .work-actions[inert] {opacity:.5}
-.work-actions :is(button,a) {display:inline-flex;align-items:center;gap:.2rem}
-.work-actions svg {width:.8rem;height:.8rem}
-.work-actions [aria-expanded=true] svg {transform:rotate(180deg)}
-.selected > .work-row {background:#f2f7fd;box-shadow:inset 3px 0 var(--color-primary)}
-.settings {padding:0 1rem 1rem;background:#f6f9fc;border-bottom:1px solid var(--color-border);font-size:.875rem}
-.settings header {display:flex;align-items:center;gap:.6rem 1.25rem;flex-wrap:wrap;padding:.45rem 0;border-bottom:1px solid var(--color-border)}
-.settings strong {overflow-wrap:anywhere}
-.settings small {color:var(--color-text-secondary);margin-left:.3rem;font-weight:400}
-.settings .work-tabs {border:0;gap:1.25rem}
-.settings header > button {margin-left:auto;color:var(--color-primary)}
-.settings button,.work-empty button {cursor:pointer}
-.work-empty button {color:var(--color-primary);text-decoration:underline}
-.batch-filters {display:grid;min-width:0;grid-template-columns:minmax(0,1fr) auto;gap:.55rem}
-.batch-filters label {position:relative;min-width:0}
-.batch-filters svg,.refresh svg {width:1rem;height:1rem}
-.batch-filters svg {position:absolute;left:.75rem;top:.675rem;color:var(--color-blind-rail);pointer-events:none}
-.batch-filters input[type=search] {padding-left:2.2rem}
-.work-tools .refresh {display:grid;place-items:center;width:2.35rem;padding:0}
-.rule-sheet {background:#f6f9fc; padding:.55rem 1rem; font-size:.85rem; color:#485e76}
-summary {cursor:pointer; color:var(--color-primary);}
-.rule-sheet header {margin-top:1rem;}
-.batch-form h2,.batch-form .work-actions {grid-column:1/-1;}
-.batch-form input {background:white; min-width:0;}
-.batch-form .primary {padding:.4rem 1rem;border-radius:.35rem;}
-.empty {text-align:center; padding:2rem;color:#52677f;}
+.batch-list .work-row { padding-block:.75rem; }
+.work-row .work-actions { gap:.25rem .8rem; }
+.work-row .work-actions[inert] { opacity:.5; }
+.work-actions :is(button,a) { display:inline-flex; align-items:center; gap:.2rem; }
+.work-actions svg { width:.8rem; height:.8rem; transition:transform var(--duration-fast) var(--ease-standard); }
+.work-actions [aria-expanded=true] svg { transform:rotate(180deg); }
+.selected > .work-row { background:var(--color-surface-selected); box-shadow:inset 2px 0 var(--color-primary); }
+.settings { padding:0 1rem 1rem; border-bottom:1px solid var(--color-border); background:var(--color-surface-header); }
+.settings header { display:flex; align-items:center; flex-wrap:wrap; gap:.6rem 1.25rem; padding:.45rem 0; border-bottom:1px solid var(--color-border); }
+.settings strong { color:var(--color-text-strong); font-weight:600; overflow-wrap:anywhere; }
+.settings small { margin-left:.3rem; color:var(--color-text-secondary); font-size:.8125rem; font-weight:400; }
+.settings .work-tabs { gap:1.25rem; border:0; }
+.settings header > button { min-height:2rem; margin-left:auto; color:var(--color-primary); font-weight:550; }
+.settings header > button:enabled:hover { text-decoration:underline; text-underline-offset:.25em; }
+.settings button, .work-empty button { cursor:pointer; }
+.work-empty button { color:var(--color-primary); font-weight:550; text-decoration:underline; text-underline-offset:.2em; }
+.closeout-enter-active, .closeout-leave-active { transition:opacity var(--duration-fast),transform var(--duration-fast); }
+.closeout-enter-from, .closeout-leave-to { opacity:0; transform:translateY(-4px); }
+
+/* 不可撤回操作的确认 */
+dialog { width:min(28rem,calc(100vw - 2rem)); max-height:90dvh; margin:auto; padding:1.25rem 1.5rem; border:1px solid var(--color-border); border-radius:var(--radius-md); background:var(--color-bg); box-shadow:var(--shadow-lg); color:var(--color-text-body); line-height:1.65; }
+dialog::backdrop { background:var(--color-overlay); }
+dialog h2 { color:var(--color-text-strong); font-size:1.125rem; font-weight:600; }
+.target { margin-top:.75rem; padding:.625rem .875rem; border:1px solid var(--color-border); border-radius:var(--radius-sm); background:var(--color-surface-header); overflow-wrap:anywhere; }
+.target strong { display:block; color:var(--color-text-strong); font-weight:600; }
+.target small { color:var(--color-text-secondary); font-size:.8125rem; }
+dialog ul { margin:.75rem 0 0; padding-left:1.15rem; list-style:disc; }
+dialog li + li { margin-top:.25rem; }
+dialog li:first-child { color:var(--color-danger); font-weight:550; }
+dialog footer { display:flex; justify-content:flex-end; gap:.625rem; margin-top:1.25rem; }
+dialog footer button { min-height:2.5rem; padding:0 1rem; border:1px solid var(--color-border-strong); border-radius:var(--radius-sm); background:var(--color-bg); font-weight:550; cursor:pointer; transition:background-color var(--duration-fast),border-color var(--duration-fast); }
+dialog footer button:hover { border-color:var(--color-border-hover); background:var(--color-surface-hover); }
+dialog footer .destructive { border-color:var(--color-danger); background:var(--color-danger); color:var(--color-text-inverse); }
+dialog footer .destructive:hover { border-color:var(--color-danger-hover); background:var(--color-danger-hover); }
+
 @media(max-width:1090px) {
-  .batch-list {--columns:1fr auto}
-  .batch-list .work-columns {display:none}
-  .work-row > :nth-child(n+3) {grid-column:1/-1}
-  .work-row > :is(:nth-child(3),:nth-child(4)) {display:flex;align-items:baseline;gap:.2rem .6rem;flex-wrap:wrap;font-size:.82rem;color:#52677f}
-  .work-row .work-actions {justify-content:start}
+  .batch-list { --columns:1fr auto; }
+  .batch-list .work-columns { display:none; }
+  .batch-list article:first-of-type { border-top:1px solid var(--color-border); }
+  .work-row > :nth-child(n+3) { grid-column:1/-1; }
+  .work-row > :is(:nth-child(3),:nth-child(4)) { display:flex; align-items:baseline; flex-wrap:wrap; gap:.2rem .6rem; color:var(--color-text-secondary); font-size:.8125rem; }
+  .work-row .work-actions { justify-content:start; }
+}
+@media(max-width:950px) {
+  .score-rules { grid-template-columns:repeat(3,minmax(0,1fr)); }
 }
 @media(max-width:900px) {
-  .batch-filters {order:2;flex:1 1 100%}
-  .batch-filters input[type=search] {width:100%}
-  .batch-list .work-row {padding-inline:.55rem}
-  .settings {padding-inline:.65rem}
-  .settings .work-tabs {order:1;width:100%}
+  .batch-filters { order:2; flex:1 1 100%; }
+  .batch-filters input[type=search] { width:100%; }
+  .batch-list .work-row { padding-inline:.5rem; }
+  .settings { padding-inline:.5rem; }
+  .settings .work-tabs { order:1; width:100%; }
 }
-@media(prefers-reduced-motion:reduce) {
-  .closeout-enter-active,.closeout-leave-active {transition:none}
+@media(max-width:640px) {
+  .score-rules { grid-template-columns:repeat(2,minmax(0,1fr)); }
+  dialog { padding:1rem; }
+  dialog footer button { flex:1; }
 }
 
+/* 仅演示模式 */
+.note { margin:0; padding:.8rem 1rem; border:1px solid var(--color-status-warning-border); border-radius:var(--radius-sm); background:var(--color-status-warning-bg); color:var(--color-status-warning-fg); font-size:.8125rem; line-height:1.5; }
 </style>
