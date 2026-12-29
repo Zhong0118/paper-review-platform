@@ -12,6 +12,14 @@ from app.modules.user.models import Role, TenantUserMembership, User, UserRoleAs
 from app.modules.user.schema import CreateTenantUserInput, ResetPasswordInput
 
 
+def test_new_password_cannot_be_whitespace():
+    from pydantic import ValidationError
+
+    with pytest.raises(ValidationError):
+        ResetPasswordInput(password=" " * 12)
+    assert ResetPasswordInput(password="  valid password  ").password == "  valid password  "
+
+
 async def _school_actor(session: AsyncSession) -> tuple[CurrentUser, Tenant, Organization]:
     user = (await session.execute(select(User).where(User.username == "school.wang"))).scalar_one()
     assignment = (await session.execute(select(UserRoleAssignment).where(UserRoleAssignment.user_id == user.id))).scalar_one()

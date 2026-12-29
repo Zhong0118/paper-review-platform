@@ -90,18 +90,37 @@ async def test_school_terms_bound_reports_and_stale_confirmation():
             assert data['auto_conclusion'] == 'REVIEW_REQUIRED'
             submitted = (await submit_current_draft(client, f"/api/v1/theses/{draft['id']}:submit", headers=auth(student), json={'version': detail['version']})).json()['data']
             assert submitted['stage'] == 'PREPARING'
-            no_reason = await client.post(f"/api/v1/school-review/theses/{draft['id']}:confirm-anonymization", headers=auth(school), json={'version': submitted['version'], 'decision':'PASS'})
+            school_path = f"/api/v1/school-review/theses/{draft['id']}"
+            confirm = school_path + ':confirm-anonymization'
+            school_detail = (await client.get(school_path, headers=auth(school))).json()['data']
+            assert 'report_id' not in submitted['anonymization']
+            body = {'version': submitted['version'], 'decision': 'PASS',
+                    'expected_report_id': school_detail['anonymization']['report_id']}
+            no_reason = await client.post(confirm, headers=auth(school), json=body)
             assert no_reason.status_code == 422
-            changed = await client.put('/api/v1/school-admin/sensitive-terms', headers=auth(school), json={'expected_version': 1, 'terms': []})
+            body['reason'] = '已人工核验'
+            changed = await client.put('/api/v1/school-admin/sensitive-terms', headers=auth(school), json={
+                'expected_version': 1, 'terms': [{'text': '待核词'}, {'text': '第二页'}]})
             assert changed.status_code == 200
-            confirm = f"/api/v1/school-review/theses/{draft['id']}:confirm-anonymization"
-            response = await client.post(confirm, headers=auth(school), json={'version': submitted['version'], 'decision': 'PASS', 'reason': '已人工核验'})
+            response = await client.post(confirm, headers=auth(school), json=body)
             assert response.status_code == 409, response.text
             assert (await client.get('/api/v1/theses/'+draft['id'], headers=auth(student))).json()['data']['anonymization']['stale'] is True
             assert 'CONFIRM_ANONYMIZATION' not in (await client.get('/api/v1/theses/'+draft['id'], headers=auth(school))).json()['data']['allowed_actions']
             checked = await client.post(f"/api/v1/school-review/theses/{draft['id']}/sensitive-checks", headers=auth(school), json={'expected_version': submitted['version'], 'file_id': file['file_id']})
             assert checked.status_code == 200, checked.text
-            response = await client.post(confirm, headers=auth(school), json={'version': submitted['version'], 'decision': 'PASS', 'reason': '重新核验'})
+            latest = checked.json()['data']
+            assert any(f.get('matched_text') == '第二页' for f in latest['findings'])
+            assert latest['report_id'] != body['expected_report_id']
+            for stale in (body, {k: v for k, v in body.items() if k != 'expected_report_id'},
+                          {**body, 'decision': 'REJECT', 'reason': '请核对旧报告的第 2 页'}):
+                response = await client.post(confirm, headers=auth(school), json=stale)
+                assert response.status_code == 409 and response.json()['code'] == 'VERSION_CONFLICT', response.text
+            refreshed = (await client.get(school_path, headers=auth(school))).json()['data']
+            assert refreshed['stage'] == 'PREPARING' and refreshed['version'] == submitted['version']
+            assert refreshed['anonymization']['manual_conclusion'] is None
+            assert refreshed['anonymization']['report_id'] == latest['report_id']
+            response = await client.post(confirm, headers=auth(school), json={
+                **body, 'expected_report_id': latest['report_id'], 'reason': '重新核验'})
             assert response.status_code == 200, response.text
 
 
@@ -179,6 +198,9 @@ async def test_terms_scope_races_and_report_input_freshness():
             edited = await client.patch(path, headers=auth(student), json={"expected_content_revision":version["content_revision"], **{key: ('已编辑标题' if key=='title' else version[key]) for key in ('title','abstract','discipline_code','discipline_name','keywords')}})
             assert edited.status_code == 200, edited.text
             assert edited.json()['data']['anonymization']['stale'] is True
+            listed = (await client.get('/api/v1/theses', headers=auth(student))).json()['data']
+            current = next(item for item in listed if item['id'] == draft['id'])
+            assert current['anonymization'] == edited.json()['data']['anonymization']
             assert (await client.post(path+'/sensitive-checks', headers=auth(student), json=payload)).status_code == 200
             await attach_files(client, student, draft['id'], anonymous_bytes=pdf_bytes('更换后的匿名论文'))
             detail = (await client.get(path, headers=auth(student))).json()['data']

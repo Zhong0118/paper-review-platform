@@ -7,6 +7,10 @@ import { createScenarioService } from '@/demo/scenarioService'
 import { scenarioServiceKey } from '@/demo/serviceProvider'
 import type { ScenarioService, StorageLike } from '@/demo/types'
 
+import DispatchWorkbenchPage from '../pages/DispatchWorkbenchPage.vue'
+import ExpertLibraryPage from '@/modules/expert-management/pages/ExpertLibraryPage.vue'
+import CorrectionApprovalPage from '@/modules/expert-management/pages/CorrectionApprovalPage.vue'
+import SettlementWorkbenchPage from '@/modules/finance/pages/SettlementWorkbenchPage.vue'
 import PlatformDemoScenarioController from '../components/PlatformDemoScenarioController.vue'
 
 enableAutoUnmount(afterEach)
@@ -320,35 +324,36 @@ describe('platform demo scenario controller', () => {
     }
   })
 
-  it.each([
+  const pages = [
     {
       path: '/platform/dispatch',
-      page: () => import('../pages/DispatchWorkbenchPage.vue'),
+      page: DispatchWorkbenchPage,
       action: '[data-scenario="COMPLETED"]',
       expected: '[data-operations-queue="COMPLETED"] b',
     },
     {
       path: '/platform/experts',
-      page: () => import('@/modules/expert-management/pages/ExpertLibraryPage.vue'),
+      page: ExpertLibraryPage,
       action: '[data-eligibility="REJECTED"]',
       expected: '[data-stat="dispatchable"]',
     },
     {
       path: '/platform/corrections',
-      page: () => import('@/modules/expert-management/pages/CorrectionApprovalPage.vue'),
+      page: CorrectionApprovalPage,
       action: '[data-scenario="CORRECTION_PENDING"]',
       expected: '[data-correction-request]',
     },
     {
       path: '/platform/settlements',
-      page: () => import('@/modules/finance/pages/SettlementWorkbenchPage.vue'),
+      page: SettlementWorkbenchPage,
       action: '[data-scenario="CORRECTION_PENDING"]',
       expected: '[data-stat="pending"]',
     },
-  ])('refreshes the real service projection on $path after a demo change', async (entry) => {
+  ]
+  it.each(pages)('refreshes the real service projection on $path after a demo change', async (entry) => {
     vi.stubEnv('VITE_DEMO_MODE', 'true')
     const service = createScenarioService({ storage: createMemoryStorage(), demoMode: true })
-    const Page = (await entry.page()).default
+    const Page = entry.page
     const router = createRouter({
       history: createMemoryHistory(),
       routes: [
@@ -380,22 +385,10 @@ describe('platform demo scenario controller', () => {
     expect(wrapper.get(entry.expected).exists()).toBe(true)
   })
 
-  it.each([
-    ['/platform/dispatch', () => import('../pages/DispatchWorkbenchPage.vue')],
-    ['/platform/experts', () => import('@/modules/expert-management/pages/ExpertLibraryPage.vue')],
-    [
-      '/platform/corrections',
-      () => import('@/modules/expert-management/pages/CorrectionApprovalPage.vue'),
-    ],
-    [
-      '/platform/settlements',
-      () => import('@/modules/finance/pages/SettlementWorkbenchPage.vue'),
-    ],
-  ])(
-    'does not expose the demo controller on %s when the env gate is false',
-    async (path, loadPage) => {
+  it.each(pages)(
+    'does not expose the demo controller on $path when the env gate is false',
+    async ({ path, page: Page }) => {
       vi.stubEnv('VITE_DEMO_MODE', 'false')
-      const Page = (await loadPage()).default
       const router = createRouter({
         history: createMemoryHistory(),
         routes: [

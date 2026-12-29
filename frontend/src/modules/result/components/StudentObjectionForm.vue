@@ -2,15 +2,16 @@
 import { computed, nextTick, onBeforeUnmount, ref, useId } from 'vue'
 
 import type { StudentObjectionInput, ThesisFileMeta } from '@/demo/types'
+import ObjectionPublication from './ObjectionPublication.vue'
 
-const props = withDefaults(defineProps<{ pending?: boolean; allowAttachments?: boolean }>(), {
+const props = withDefaults(defineProps<{ pending?: boolean; allowAttachments?: boolean; initialInput?: StudentObjectionInput; publicationNo?: number }>(), {
   pending: false,
   allowAttachments: true,
 })
 const emit = defineEmits<{ 'request-submit': [input: StudentObjectionInput] }>()
 
-const reason = ref('')
-const request = ref('')
+const reason = ref(props.initialInput?.reason ?? '')
+const request = ref(props.initialInput?.request ?? '')
 const attachment = ref<ThesisFileMeta | null>(null)
 const reasonError = ref('')
 const requestError = ref('')
@@ -97,15 +98,15 @@ function reset() {
   if (input.value) input.value.value = ''
 }
 
-defineExpose({ reset })
+const dirty = computed(() => Boolean(reason.value.trim() || request.value.trim() || attachment.value))
+defineExpose({ reset, dirty })
 onBeforeUnmount(cancelValidation)
 </script>
 
 <template>
   <form data-objection-form class="objection-form" @submit.prevent="requestSubmission">
     <header>
-      <span>OBJECTION REGISTRATION</span>
-      <h2>异议登记</h2>
+      <h2>异议登记 <ObjectionPublication v-if="publicationNo" :number="publicationNo" /></h2>
       <p>异议提交后不可撤回，学校将按公开流程受理并反馈结论。</p>
     </header>
 
@@ -205,13 +206,6 @@ onBeforeUnmount(cancelValidation)
   border-bottom: 1px solid var(--color-border);
 }
 
-.objection-form header span {
-  color: var(--color-text-secondary);
-  font-family: var(--font-data);
-  font-size: 0.625rem;
-  letter-spacing: 0.08em;
-}
-
 .objection-form h2 {
   margin: 0.15rem 0 0;
   font-family: var(--font-display);
@@ -231,8 +225,7 @@ onBeforeUnmount(cancelValidation)
   gap: 1rem;
 }
 
-.objection-form__fields label,
-.objection-form__fields label > span {
+.objection-form__fields label {
   display: grid;
   gap: 0.375rem;
 }

@@ -159,10 +159,15 @@ async def test_shared_projection_bands_drilldown_and_single_read_snapshot(monkey
                 assert listing['as_of'] == recent['as_of']
                 for row in listing['items']:
                     assert all(t['status'] == status for t in row['tasks']) if status != 'WAITING' else row['waiting']
+                    if status == 'WAITING':
+                        cancelled = row['thesis_id'] == ids['cancelled']
+                        assert row['review_batch']['code'] == ('e05-cancelled' if cancelled else 'e05-waiting')
+                        assert row['needs_reassignment'] == cancelled and row['tasks'] == []
                 assert 'expert_id' not in response.text and '周' not in response.text
                 queue = await client.get('/api/v1/platform-review/dispatch-queue', headers=auth(platform), params={'status_filter': status})
                 assert queue.status_code == 200, queue.text
                 assert len(queue.json()['data']) == p['cards'][card]
+                assert all('review_batch' not in row for row in queue.json()['data'])
             assert (await client.get('/api/v1/school-review/progress?status_filter=UNKNOWN', headers=auth(school))).status_code == 422
 
 

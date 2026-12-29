@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { beijingTime } from '@/api/taskTiming'
 import type { StudentObjection, StudentObjectionStatus } from '@/demo/types'
 
 defineProps<{ objection: StudentObjection }>()
@@ -18,24 +19,22 @@ const labels: Record<StudentObjectionStatus, string> = {
     tabindex="-1"
   >
     <header>
-      <div>
-        <span>OBJECTION STATUS</span>
-        <h2 id="objection-status-title">异议处理时间线</h2>
-      </div>
+      <h2 id="objection-status-title">异议进度 <slot /></h2>
       <strong>{{ labels[objection.status] }}</strong>
     </header>
     <ol>
       <li class="is-complete">
         <b>已提交</b>
-        <time>{{ objection.submittedAt }}</time>
+        <time v-if="objection.submittedAt.includes('T')" :datetime="objection.submittedAt">{{ beijingTime(objection.submittedAt) }}（北京时间）</time>
+        <time v-else>{{ objection.submittedAt }}</time>
       </li>
       <li :class="{ 'is-complete': ['PROCESSING', 'RESOLVED'].includes(objection.status) }">
         <b>处理中</b>
-        <time>{{ objection.processingAt || '等待学校受理' }}</time>
+        <time>{{ objection.processingAt || (objection.status === 'SUBMITTED' ? '等待学校受理' : '学校已受理') }}</time>
       </li>
       <li :class="{ 'is-complete': objection.status === 'RESOLVED' }">
         <b>已办结</b>
-        <time>{{ objection.resolvedAt || '等待处理结论' }}</time>
+        <time>{{ objection.resolvedAt || (objection.status === 'RESOLVED' ? '已给出答复' : '等待处理结论') }}</time>
       </li>
     </ol>
     <div class="objection-timeline__summary">
@@ -61,20 +60,18 @@ const labels: Record<StudentObjectionStatus, string> = {
   border-bottom: 1px solid var(--color-border);
 }
 
-.objection-timeline header span {
-  color: var(--color-text-secondary);
-  font-family: var(--font-data);
-  font-size: 0.625rem;
-  letter-spacing: 0.08em;
-}
-
 .objection-timeline h2 {
-  margin: 0.15rem 0 0;
-  font-family: var(--font-display);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  column-gap: .5rem;
+  margin: 0;
+  font-weight: 600;
   font-size: 1rem;
 }
 
 .objection-timeline header strong {
+  flex-shrink: 0;
   color: var(--color-primary);
   font-size: 0.8125rem;
 }
@@ -114,7 +111,9 @@ const labels: Record<StudentObjectionStatus, string> = {
 .objection-timeline__summary p {
   margin: 0.35rem 0;
   color: var(--color-text-secondary);
-  font-size: 0.75rem;
+  font-size: .875rem;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 
 @media (max-width: 640px) {

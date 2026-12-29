@@ -99,12 +99,14 @@ describe('expert review flow', () => {
     const { wrapper } = await mountPage(ReviewWorkspacePage, service)
     const submit = wrapper.get('button[data-action="submit-final-review"]')
 
-    // 空表单：必填评语缺失（分值缺省 0 在范围内），提交被禁用
+    // 填写评语后，仍需主动给出每项分数。
     expect(submit.attributes('disabled')).toBeDefined()
     await wrapper.get('textarea[name="overallComment"]').setValue('论文结构完整，达到硕士学位论文要求。')
     await wrapper.get('textarea[name="mainIssues"]').setValue('对最新基线的比较仍需加强。')
     await wrapper.get('textarea[name="revisionAdvice"]').setValue('补充消融实验与限制讨论。')
     await flushPromises()
+    expect(submit.attributes('disabled')).toBeDefined()
+    for (const field of wrapper.findAll('input[type="number"]')) await field.setValue(0)
     expect(submit.attributes('disabled')).toBeUndefined()
 
     // 越界分值：研究内容与创新满分 25，输入 26 → 字段级错误（提示满分），提交被禁用

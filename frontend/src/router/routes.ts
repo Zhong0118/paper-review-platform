@@ -2,6 +2,9 @@ import type { RouteRecordRaw } from 'vue-router'
 
 import { studentNotificationRoutes } from './studentNotificationRoutes'
 
+// 保留路由给守卫做角色回退。构建时需在动态 import 处裁掉演示页面。
+const unavailableDemoPage = () => Promise.reject(new Error('此页面仅在演示模式可用'))
+
 export const appRoutes: RouteRecordRaw[] = [
   {
     path: '/login',
@@ -10,6 +13,20 @@ export const appRoutes: RouteRecordRaw[] = [
     meta: { roleCodes: [], layout: 'auth', pageId: 'PAGE-001' },
   },
   ...studentNotificationRoutes,
+  {
+    path: '/student/format-checks',
+    name: '学生格式检测',
+    component: () => import('@/modules/thesis/pages/FormatChecksPage.vue'),
+    beforeEnter: () => import.meta.env.VITE_DEMO_MODE === 'true' ? '/student/dashboard' : true,
+    meta: { roleCodes: ['student'], layout: 'portal', pageId: 'PAGE-031' },
+  },
+  {
+    path: '/school/format-checks',
+    name: '学校格式检测',
+    component: () => import('@/modules/thesis/pages/FormatChecksPage.vue'),
+    beforeEnter: () => import.meta.env.VITE_DEMO_MODE === 'true' ? '/school/preparation' : true,
+    meta: { roleCodes: ['school_reviewer'], layout: 'admin', pageId: 'PAGE-032' },
+  },
   {
     path: '/student/thesis/edit',
     name: '论文编辑与提交',
@@ -27,6 +44,27 @@ export const appRoutes: RouteRecordRaw[] = [
     name: '评审进度',
     component: () => import('@/modules/school/pages/ReviewProgressPage.vue'),
     meta: { roleCodes: ['school_reviewer'], layout: 'admin', pageId: 'PAGE-005' },
+  },
+  {
+    path: '/school/statistics',
+    name: '评审统计',
+    component: () => import('@/modules/school/pages/ReviewStatisticsPage.vue'),
+    beforeEnter: () => import.meta.env.VITE_DEMO_MODE === 'true' ? '/school/progress' : true,
+    meta: { roleCodes: ['school_reviewer'], layout: 'admin', pageId: 'PAGE-028' },
+  },
+  {
+    path: '/platform/statistics',
+    name: '接评分析',
+    component: () => import('@/modules/dispatch/pages/ExpertStatisticsPage.vue'),
+    beforeEnter: () => import.meta.env.VITE_DEMO_MODE === 'true' ? '/platform/dispatch' : true,
+    meta: { roleCodes: ['platform_reviewer'], layout: 'admin', pageId: 'PAGE-029' },
+  },
+  {
+    path: '/platform/statistics/map',
+    name: '送审地图',
+    component: () => import('@/modules/dispatch/pages/GeographyPage.vue'),
+    beforeEnter: () => import.meta.env.VITE_DEMO_MODE === 'true' ? '/platform/dispatch' : true,
+    meta: { roleCodes: ['platform_reviewer'], layout: 'admin', pageId: 'PAGE-030' },
   },
   {
     path: '/platform/experts',
@@ -75,17 +113,21 @@ export const appRoutes: RouteRecordRaw[] = [
   {
     path: '/expert/finance',
     name: '费用与提现',
-    component: () => import('@/modules/review/pages/ExpertFinancePage.vue'),
-    meta: { roleCodes: ['expert'], layout: 'portal', pageId: 'PAGE-014' },
+    component: () => import.meta.env.VITE_DEMO_MODE === 'true'
+      ? import('@/modules/review/pages/ExpertFinancePage.vue')
+      : unavailableDemoPage(),
+    meta: { roleCodes: ['expert'], layout: 'portal', demoOnly: true, pageId: 'PAGE-014' },
   },
   {
     path: '/exports',
     name: '导出中心',
-    component: () => import('@/modules/shared/pages/ExportCenterPage.vue'),
+    component: () => import.meta.env.VITE_DEMO_MODE === 'true'
+      ? import('@/modules/shared/pages/ExportCenterPage.vue')
+      : unavailableDemoPage(),
     meta: {
       roleCodes: ['school_reviewer', 'platform_reviewer'],
       layout: 'admin',
-      pageId: 'PAGE-016',
+      demoOnly: true, pageId: 'PAGE-016',
     },
   },
   {
@@ -97,11 +139,13 @@ export const appRoutes: RouteRecordRaw[] = [
   {
     path: '/audit',
     name: '审计查询',
-    component: () => import('@/modules/system/pages/AuditQueryPage.vue'),
+    component: () => import.meta.env.VITE_DEMO_MODE === 'true'
+      ? import('@/modules/system/pages/AuditQueryPage.vue')
+      : unavailableDemoPage(),
     meta: {
       roleCodes: ['system_admin', 'school_reviewer', 'platform_reviewer'],
       layout: 'admin',
-      pageId: 'PAGE-018',
+      demoOnly: true, pageId: 'PAGE-018',
     },
   },
   {
@@ -119,14 +163,18 @@ export const appRoutes: RouteRecordRaw[] = [
   {
     path: '/expert/profile',
     name: '个人资料与资格',
-    component: () => import('@/modules/review/pages/ExpertProfilePage.vue'),
+    component: () => import.meta.env.VITE_DEMO_MODE === 'true'
+      ? import('@/modules/review/pages/ExpertProfilePage.vue')
+      : import('@/modules/expert-management/pages/MyExpertProfilePage.vue'),
     meta: { roleCodes: ['expert'], layout: 'portal', pageId: 'PAGE-021' },
   },
   {
     path: '/platform/settlements',
     name: '费用结算',
-    component: () => import('@/modules/finance/pages/SettlementWorkbenchPage.vue'),
-    meta: { roleCodes: ['platform_reviewer'], layout: 'admin', pageId: 'PAGE-022' },
+    component: () => import.meta.env.VITE_DEMO_MODE === 'true'
+      ? import('@/modules/finance/pages/SettlementWorkbenchPage.vue')
+      : unavailableDemoPage(),
+    meta: { roleCodes: ['platform_reviewer'], layout: 'admin', demoOnly: true, pageId: 'PAGE-022' },
   },
   {
     path: '/school/batch-rules',
@@ -137,12 +185,14 @@ export const appRoutes: RouteRecordRaw[] = [
   {
     path: '/school/account',
     name: '学校账户与账单',
-    component: () => import('@/modules/school/pages/SchoolAccountPage.vue'),
-    meta: { roleCodes: ['school_reviewer'], layout: 'admin', pageId: 'PAGE-024' },
+    component: () => import.meta.env.VITE_DEMO_MODE === 'true'
+      ? import('@/modules/school/pages/SchoolAccountPage.vue')
+      : unavailableDemoPage(),
+    meta: { roleCodes: ['school_reviewer'], layout: 'admin', demoOnly: true, pageId: 'PAGE-024' },
   },
   {
     path: '/school/sensitive-terms',
-    name: '本校材料检测词表',
+    name: '本校材料检测规则',
     component: () => import('@/modules/school/pages/SensitiveTermsPage.vue'),
     meta: { roleCodes: ['school_reviewer'], layout: 'admin', pageId: 'PAGE-027' },
   },

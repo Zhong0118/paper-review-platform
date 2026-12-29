@@ -3,7 +3,7 @@ import type { StudentThesisDetail } from '@/demo/types'
 
 import ThesisStageRail from './ThesisStageRail.vue'
 
-defineProps<{ thesis: StudentThesisDetail }>()
+defineProps<{ thesis: StudentThesisDetail; compact?: boolean }>()
 
 const stageLabels = {
   MATERIALS: '材料准备',
@@ -21,16 +21,20 @@ const stageLabels = {
     :data-selected-thesis="thesis.id"
     aria-labelledby="student-progress-title"
   >
-    <header>
+    <header :class="{ 'sr-only': compact }">
       <div>
-        <span>CURRENT THESIS · {{ thesis.anonymousId }}</span>
+        <span>当前论文 · {{ thesis.anonymousId }}</span>
         <h2 id="student-progress-title">{{ thesis.title || '未命名论文' }}</h2>
       </div>
-      <strong>{{ stageLabels[thesis.studentVisibleStage] }}</strong>
+      <strong>{{ thesis.publication?.correctionPending ? '更正处理中' : stageLabels[thesis.studentVisibleStage] }}</strong>
     </header>
+    <p v-if="thesis.stage === 'DRAFT' && thesis.publicReason" class="draft-feedback">
+      {{ thesis.publicReason }}
+    </p>
     <ThesisStageRail
       v-if="thesis.studentVisibleStage !== 'TERMINATED'"
       :current="thesis.studentVisibleStage"
+      :published="!!thesis.publication"
     />
     <p v-else class="student-progress__terminated">
       {{ thesis.publicReason || '流程已终止，请联系学校了解公开原因。' }}
@@ -39,6 +43,14 @@ const stageLabels = {
 </template>
 
 <style scoped>
+.draft-feedback {
+  margin: 0;
+  padding: 0.75rem 1rem;
+  border-left: 3px solid var(--color-primary);
+  background: var(--color-fill);
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
 .student-progress {
   display: grid;
   gap: 0.625rem;

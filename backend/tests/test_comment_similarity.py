@@ -139,7 +139,8 @@ async def test_real_rls_corpus_scope_limit_and_confirmation():
             assert done.status_code==200,done.text
             async with runtime.session_factory() as session:
                 await bind_candidate_identity(session,verified_access_claims(expert['access_token']))
-                summary=await session.scalar(text('SELECT check_summary FROM review_result_versions WHERE task_id=:id'),{'id':runtime.task_id})
+                summary=await session.scalar(text('''SELECT r.receipt FROM review_result_versions v
+                    JOIN review_check_receipts r ON r.version_id=v.id WHERE v.task_id=:id'''),{'id':runtime.task_id})
                 assert summary['similarity']['fingerprint']==fresh['similarity']['fingerprint']
                 assert 'matches' not in summary['similarity']
 
@@ -159,6 +160,42 @@ def test_near_match_under_40_is_not_reported_and_hangul_composition_is_supported
     result=compare(current,[{'text':'각'+TEXT}])
     assert result['matches'][0]['kind']=='EXACT'
     assert result['matches'][0]['fragments'][0]['text'].startswith('각')
+
+
+@pytest.mark.asyncio
+async def test_submitted_review_enters_own_history_before_and_after_publication():
+    from types import SimpleNamespace
+    from uuid import uuid4
+    from httpx import AsyncClient, ASGITransport
+    from app.db.rls_context import bind_candidate_identity, verified_access_claims
+    from app.modules.review.comment_similarity import own_history
+    from scripts.acceptance_server import acceptance_environment
+    from tests.helpers import login, auth
+    from tests.test_review import VALID_DRAFT
+
+    async with acceptance_environment('accepted') as runtime:
+        async with AsyncClient(transport=ASGITransport(app=runtime.app), base_url='http://test') as client:
+            expert = await login(client, 'expert.zhou', runtime.seed_password)
+            school = await login(client, 'school.wang', runtime.seed_password)
+            submitted = await client.post(f'/api/v1/expert/tasks/{runtime.task_id}:submit-final',
+                                          headers=auth(expert), json=VALID_DRAFT)
+            assert submitted.status_code == 200, submitted.text
+
+            async def check_history():
+                async with runtime.session_factory() as session:
+                    claims = verified_access_claims(expert['access_token'])
+                    await bind_candidate_identity(session, claims)
+                    user = SimpleNamespace(id=claims.user_id)
+                    records, _ = await own_history(session, user, uuid4())
+                    assert [r['comments']['overallComment'] for r in records] == [VALID_DRAFT['overallComment']]
+                    assert (await own_history(session, user, runtime.task_id))[0] == []
+
+            await check_history()
+            url = f'/api/v1/school-review/theses/{runtime.thesis_id}'
+            ready = (await client.get(url, headers=auth(school))).json()['data']
+            published = await client.post(url + ':publish', headers=auth(school), json={'version': ready['version']})
+            assert published.status_code == 200, published.text
+            await check_history()
 
 
 @pytest.mark.asyncio
@@ -194,8 +231,13 @@ async def test_correction_excludes_self_and_activation_invalidates_corpus(histor
             assert (await client.post(check,headers=auth(other),json={'payload':VALID_DRAFT})).status_code==404
             corrected={**VALID_DRAFT,'overallComment':'该文围绕农业生产开展田间调查，详细讨论了不同气候条件和灌溉方式对于农作物收成的影响，收集材料较为充分，建议进一步研究土壤营养成分的季节变化。',
                        'issues':'田间数据测量周期较短，应延长跟踪时间并增加不同地域之间的比较。','strengths':'选题符合农业实际需要','revisionAdvice':'增加土壤长期观测数据。'}
+            recheck=(await client.post(check,headers=auth(expert),json={'payload':corrected})).json()['data']
+            assert recheck['relevance']['correction'] and recheck['relevance']['pages_checked']==0
+            assert [f['code'] for f in recheck['findings']]==['REVIEW_TOPIC_MISMATCH']
+            correction_ack={key:recheck[key] for key in ('payload_hash','rule_version')}
+            correction_ack['codes']=['REVIEW_TOPIC_MISMATCH']
             submitted=await client.post(f'/api/v1/expert-corrections/{cid}:submit',headers=auth(expert,'sim-revision'),
-                json={'version':approved.json()['data']['version'],'payload':corrected})
+                json={'version':approved.json()['data']['version'],'payload':corrected,'check_ack':correction_ack})
             assert submitted.status_code==200,submitted.text
             pending=(await client.post(url,headers=auth(expert),json={'payload':VALID_DRAFT})).json()['data']
             assert pending['similarity']['fingerprint']==before['similarity']['fingerprint']
@@ -242,7 +284,9 @@ async def test_one_configuration_snapshot_binds_rules_and_similarity(monkeypatch
     async def history(*args):
         return [{'id':'own-id','comments':VALID_DRAFT}],{'window_days':365,'limit':200,'examined':1,'truncated':False}
     monkeypatch.setattr(comment_similarity,'own_history',history)
-    report=await comment_similarity.checked_report(None,SimpleNamespace(id='expert'),'task',VALID_DRAFT,pilot_rule_snapshot())
+    task=SimpleNamespace(id='task',status='SUBMITTED')
+    round_=SimpleNamespace(anonymous_title='匿名论文',thesis_version_id='version',rule_snapshot=pilot_rule_snapshot())
+    report=await comment_similarity.checked_report(None,SimpleNamespace(id='expert'),task,round_,VALID_DRAFT)
     assert report['similarity']['hit_count']==1
 
 
@@ -252,3 +296,13 @@ def test_reports_actual_maximum_even_below_warning_threshold():
     report=compare(text,[{'text':changed}])
     assert report['hit_count']==0
     assert report['max_similarity']==pytest.approx(34/42)
+
+
+def test_high_frequency_matches_still_locate_a_real_current_fragment():
+    current = '甲乙' * 110
+    history = '乙甲' * 110
+    report = compare(current, [{'text': history}])
+    assert report['hit_count'] == 1
+    fragment = report['matches'][0]['fragments'][0]
+    assert fragment['text'] == current[fragment['start']:fragment['end']]
+    assert len(fragment['text']) >= 3 and fragment['text'] in history

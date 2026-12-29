@@ -1,4 +1,4 @@
-from typing import Literal
+from typing import Annotated, Literal
 from uuid import UUID
 from fastapi import APIRouter, Depends, Header
 from pydantic import BaseModel, ConfigDict, Field, StrictInt
@@ -28,6 +28,23 @@ class TransformBody(BaseModel):
 class FinishBody(BaseModel):
     model_config = ConfigDict(extra='forbid')
     expected_version: int = Field(ge=1)
+
+
+class RedactionBody(FinishBody):
+    file_id: UUID
+    report_id: UUID
+    finding_indexes: list[Annotated[StrictInt, Field(ge=0)]] = Field(min_length=1, max_length=50)
+
+
+@router.post('/theses/{thesis_id}/pdf-redactions')
+async def redact(thesis_id: UUID, body: RedactionBody, user: CurrentUser = Depends(get_current_user),
+                 session: AsyncSession = Depends(get_session), idempotency_key: str = Header(min_length=1, max_length=100)):
+    source = body.model_dump(mode='json', exclude={'expected_version'})
+    payload = {'expected_version': body.expected_version, 'purpose': 'anonymous',
+               'operation': 'REDACT', 'sources': [source]}
+    result = await transform_service.generate(session, user, thesis_id, payload, idempotency_key)
+    await session.commit()
+    return ok(result)
 
 
 @router.post('/theses/{thesis_id}/pdf-transforms')

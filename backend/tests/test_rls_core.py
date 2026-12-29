@@ -18,8 +18,7 @@ from app.db.rls_context import bind_candidate_identity, verified_access_claims
 from app.seed import seed_database
 from scripts.acceptance_server import acceptance_environment
 from tests.conftest import _test_url, isolated_runtime_roles, upgrade_test_schema
-from tests.helpers import attach_files, auth, create_draft, login, ready_thesis
-from tests.test_dispatch import expert_id
+from tests.helpers import assignment_payload, attach_files, auth, create_draft, login, ready_thesis
 
 
 CORE_TABLES = (
@@ -106,11 +105,11 @@ async def test_known_cross_school_ids_cannot_be_read_or_mixed_into_core_parents(
                 json={"version": thesis_a["version"]},
             )
             assert confirmed.status_code == 200, confirmed.text
-            expert = await expert_id(client, platform, thesis_a["id"], "zhou")
+            candidate = await assignment_payload(client, platform, thesis_a["id"], "expert.zhou")
             assigned = await client.post(
                 f"/api/v1/platform-review/theses/{thesis_a['id']}:assign",
                 headers=auth(platform, idempotency="rls-core-assign"),
-                json={"expert_id": expert},
+                json=candidate,
             )
             assert assigned.status_code == 200, assigned.text
 
@@ -317,7 +316,7 @@ async def test_delete_draft_detaches_both_file_ownership_columns():
                                base_url="http://test") as client:
             student = await login(client, "student.lin", runtime.seed_password)
             thesis = await create_draft(client, student)
-            await attach_files(client, student, thesis["id"])
+            revision = await attach_files(client, student, thesis["id"])
             admin = create_engine(_test_url().replace("+asyncpg", "+psycopg"),
                                   connect_args={"options": f"-c search_path={runtime.schema}"})
             try:
@@ -338,7 +337,7 @@ async def test_delete_draft_detaches_both_file_ownership_columns():
                         SET thesis_id = NULL, purpose = 'tampered' WHERE id = :file
                     """), {"file": legacy_file})
                 await session.rollback()
-            response = await client.delete(f"/api/v1/theses/{thesis['id']}", headers=auth(student))
+            response = await client.delete(f"/api/v1/theses/{thesis['id']}", headers={**auth(student), 'If-Draft-Revision':revision})
             assert response.status_code == 200, response.text
         async with runtime.session_factory() as session:
             await bind_candidate_identity(session, verified_access_claims(student["access_token"]))

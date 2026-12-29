@@ -1,4 +1,4 @@
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from uuid import UUID
 from sqlalchemy import delete, select
 from sqlalchemy.exc import IntegrityError
@@ -8,46 +8,99 @@ from app.core.exceptions import AppError
 from app.core.security import hash_password
 from app.modules.audit import service as audit
 from app.modules.auth.deps import CurrentUser
-from app.modules.expert.models import Expert, ExpertConflict
+from app.modules.expert.models import Expert, ExpertConflict, ExpertProfileChange
 from app.modules.expert.schema import ExpertView, CreateExpertInput
 from app.modules.tenant.models import DisciplineCatalog, Tenant
 from app.modules.tenant.catalog_data import official_bundle
 from app.modules.user.models import User, Role, UserRoleAssignment
 
 
-PROFILE_FIELDS = ('unit','title','discipline_codes','province_name','doctoral_supervisor',
-                  'masters_supervisor','research_directions','keywords','source_url','source_note')
+CSV_PROFILE_FIELDS = ('unit','title','discipline_codes','province_name','doctoral_supervisor',
+                      'masters_supervisor','research_directions','keywords','source_url','source_note')
+PROFILE_FIELDS = {*CSV_PROFILE_FIELDS, 'secondary_disciplines'}
+SECONDARY_CONFLICT = '二级学科须绑定所选学科，请先核对或移除相关二级学科'
+
+
+def linked_disciplines(secondary: list[dict], codes: list[str]) -> bool:
+    return all(item['discipline_code'] in codes for item in secondary)
+
+
+def profile_alerts(expert: Expert, now: datetime) -> list[str]:
+    checks = (
+        ('UNIT', expert.unit), ('TITLE', expert.title), ('PROVINCE', expert.province_name),
+        ('DOCTORAL', expert.doctoral_supervisor is not None), ('MASTERS', expert.masters_supervisor is not None),
+        ('DIRECTIONS', expert.research_directions), ('KEYWORDS', expert.keywords),
+        ('SOURCE', expert.source_url or expert.source_note),
+    )
+    alerts = [code for code, present in checks if not present]
+    if expert.source_checked_at is None:
+        alerts.append('UNCHECKED')
+    elif now - expert.source_checked_at >= timedelta(days=365):
+        alerts.append('STALE')
+    return alerts
 
 
 def provinces():
     return sorted({item['province'] for item in official_bundle()['institutions']})
 
 
-async def validate_profile(session, body):
+async def validate_profile(session, body, expert: Expert | None = None):
     await validate_codes(session,body.discipline_codes)
     if body.province_name is not None and body.province_name not in provinces():
         raise AppError('VALIDATION_FAILED',422,'省份必须选自官方院校目录')
+    fields = body.model_dump(include=PROFILE_FIELDS, exclude_unset=expert is not None)
+    secondary = fields.get('secondary_disciplines', expert.secondary_disciplines if expert else [])
+    if not linked_disciplines(secondary, body.discipline_codes):
+        raise AppError('VALIDATION_FAILED', 422, SECONDARY_CONFLICT)
+    return fields
 
 
-async def views(session: AsyncSession, expert_id: UUID | None = None, **filters) -> list[dict]:
-    stmt=select(Expert,User.username,User.display_name,User.status).join(User,User.id==Expert.user_id)
+async def views(session: AsyncSession, expert_id: UUID | None = None, *, profile_status=None, **filters) -> list[dict]:
+    pending = ExpertProfileChange
+    stmt = (select(Expert, User.username, User.display_name, User.status, pending)
+            .join_from(Expert, User, User.id == Expert.user_id)
+            .outerjoin(pending, (pending.expert_id == Expert.id) & (pending.status == 'PENDING')))
+    if profile_status == 'pending':
+        stmt = stmt.where(pending.id.is_not(None))
+        profile_status = None
     if expert_id: stmt=stmt.where(Expert.id==expert_id)
     for name,value in filters.items():
         if value is None: continue
         if '\x00' in value: raise AppError('VALIDATION_FAILED',422,'筛选条件不能包含空字符')
         if name in ('doctoral_supervisor','masters_supervisor'):
             stmt=stmt.where(getattr(Expert,name).is_(None if value=='unknown' else value=='true'))
+        elif name == 'secondary_discipline':
+            tag = {'name': ' '.join(value.split())}
+            if filters.get('discipline_code'):
+                tag['discipline_code'] = filters['discipline_code']
+            stmt = stmt.where(Expert.secondary_disciplines.contains([tag]))
         elif name in ('keyword','research_direction','discipline_code'):
             field={'keyword':'keywords','research_direction':'research_directions','discipline_code':'discipline_codes'}[name]
             stmt=stmt.where(getattr(Expert,field).contains([value]))
         else: stmt=stmt.where(getattr(Expert,name)==value)
     rows=(await session.execute(stmt.order_by(User.username))).all()
-    conflicts=(await session.execute(select(ExpertConflict).order_by(ExpertConflict.kind,ExpertConflict.value))).scalars().all()
-    return [ExpertView(id=e.id,user_id=e.user_id,username=username,display_name=name,account_status=status,
-        **{name:getattr(e,name) for name in PROFILE_FIELDS},source_checked_at=e.source_checked_at,qualification_status=e.qualification_status,
-        service_status=e.service_status,version=e.version,
-        conflicts=[{'kind':c.kind,'value':c.value} for c in conflicts if c.expert_id==e.id]).model_dump(mode='json')
-        for e,username,name,status in rows]
+    conflicts = {}
+    for c in await session.scalars(select(ExpertConflict).order_by(ExpertConflict.kind, ExpertConflict.value)):
+        conflicts.setdefault(c.expert_id, []).append({'kind': c.kind, 'value': c.value})
+    now = datetime.now(timezone.utc)
+    results = []
+    for e, username, name, status, change in rows:
+        alerts = profile_alerts(e, now)
+        if profile_status == 'missing':
+            if not set(alerts) - {'STALE', 'UNCHECKED'}:
+                continue
+        elif profile_status and profile_status.upper() not in alerts:
+            continue
+        results.append(ExpertView(id=e.id,user_id=e.user_id,username=username,display_name=name,account_status=status,
+            **{key:getattr(e,key) for key in PROFILE_FIELDS},source_checked_at=e.source_checked_at,
+            qualification_status=e.qualification_status,service_status=e.service_status,version=e.version,
+            profile_alerts=alerts,conflicts=conflicts.get(e.id, [])).model_dump(mode='json'))
+        if change:
+            results[-1]['pending_change'] = {
+                'id': str(change.id), 'base_version': change.base_version,
+                'proposed': change.proposed, 'created_at': change.created_at.isoformat(),
+            }
+    return results
 
 
 async def validate_codes(session, codes):
@@ -57,7 +110,7 @@ async def validate_codes(session, codes):
 
 
 async def create(session: AsyncSession, actor: CurrentUser, body: CreateExpertInput, request_id):
-    await validate_profile(session,body)
+    fields = await validate_profile(session,body)
     role=(await session.execute(select(Role).where(Role.code=='expert'))).scalar_one()
     try:
         async with session.begin_nested():
@@ -66,7 +119,7 @@ async def create(session: AsyncSession, actor: CurrentUser, body: CreateExpertIn
                 provisioned_by=actor.id,provisioned_tenant_id=None)
             session.add(user)
             await session.flush()
-            expert=Expert(user_id=user.id,**{name:getattr(body,name) for name in PROFILE_FIELDS},
+            expert=Expert(user_id=user.id,**fields,
                           source_checked_at=datetime.now(timezone.utc),qualification_status='PENDING')
             session.add(expert)
             await session.flush()
@@ -87,11 +140,13 @@ async def change(session,actor,expert_id,body,action,request_id):
     if body.version!=expert.version: raise AppError('VERSION_CONFLICT',409,'数据已变更，请刷新后重试')
     detail = {}
     if action=='profile':
-        await validate_profile(session,body)
-        fields=[name for name in PROFILE_FIELDS if name in body.model_fields_set]
-        detail['changed_fields'] = [name for name in fields if getattr(expert,name)!=getattr(body,name)]
-        for name in fields: setattr(expert,name,getattr(body,name))
-        if detail['changed_fields']: expert.source_checked_at=datetime.now(timezone.utc)
+        fields = await validate_profile(session, body, expert)
+        detail['changed_fields'] = [name for name,value in fields.items() if getattr(expert,name)!=value]
+        for name,value in fields.items(): setattr(expert,name,value)
+        if body.confirm_profile:
+            detail['profile_confirmed'] = True
+        if detail['changed_fields'] or body.confirm_profile:
+            expert.source_checked_at=datetime.now(timezone.utc)
     elif action in {'qualification', 'status'}:
         field = 'qualification_status' if action == 'qualification' else 'service_status'
         detail.update(before=getattr(expert, field), after=body.status, reason_provided=bool(body.reason.strip()))

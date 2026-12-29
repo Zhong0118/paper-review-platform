@@ -8,8 +8,8 @@ import BrandMark from '@/components/app/BrandMark.vue'
       <BrandMark subtitle="让每一次评审都可追溯、可信赖" />
       <div class="auth-layout__statement">
         <p>DOUBLE-BLIND REVIEW</p>
-        <h1>身份隔离，意见抵达。</h1>
-        <span>覆盖论文提交、匿名核验、专家评阅与结果发布的完整闭环。</span>
+        <h1>论文双盲评审</h1>
+        <span>提交论文、核验匿名材料、在线评阅与查看结果</span>
       </div>
     </section>
     <main class="auth-layout__content">
@@ -59,7 +59,7 @@ import BrandMark from '@/components/app/BrandMark.vue'
 .auth-layout__statement h1 {
   margin: 1rem 0;
   font-family: var(--font-display);
-  font-size: clamp(2.25rem, 5vw, 4.25rem);
+  font-size: clamp(2rem, 4.6vw, 4rem);
   font-weight: 600;
   line-height: 1.15;
 }

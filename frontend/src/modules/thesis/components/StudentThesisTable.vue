@@ -9,7 +9,7 @@ import type {
 
 type ThesisRow = DemoThesisSummary | StudentThesisDetail
 
-const props = defineProps<{ rows: ThesisRow[]; selectedThesisId?: string | null }>()
+const props = defineProps<{ rows: ThesisRow[]; selectedThesisId?: string | null; live?: boolean }>()
 const emit = defineEmits<{
   action: [action: DemoAction, row: ThesisRow]
   detail: [row: ThesisRow]
@@ -22,8 +22,22 @@ const sourceLabels: Record<SubmissionSource, string> = {
   SCHOOL_BATCH: '学校批量导入',
 }
 
-function responsibilityLabel(row: DemoThesisSummary) {
-  if (row.submissionSource === 'STUDENT' && row.stage === 'DRAFT') return '请修改后重新提交'
+function responsibilityLabel(row: ThesisRow) {
+  if (props.live) {
+    if ('publication' in row && row.publication) {
+      const { number, correctionPending } = row.publication
+      return correctionPending ? `第 ${number} 版仍有效` : `已发布第 ${number} 版`
+    }
+    if (row.allowedActions.includes('VIEW_RESULT')) return '已发布'
+    if (row.stage === 'TERMINATED') return '查看终止原因'
+    if (row.stage === 'UNDER_REVIEW') return '等待评阅完成'
+    if (row.stage === 'RESULT_PROCESSING') return '等待学校发布'
+    if (row.stage === 'READY_FOR_DISPATCH') return '等待平台派单'
+    if (row.stage === 'SUBMITTED' || row.stage === 'PREPARING') return '等待学校审核'
+  }
+  if (row.submissionSource === 'STUDENT' && row.stage === 'DRAFT') {
+    return row.allowedActions.includes('DELETE_DRAFT') ? '请完善材料并提交' : '请修改后重新提交'
+  }
   if (row.submissionSource !== 'STUDENT' && row.stage !== 'COMPLETED') return '学校可继续处理'
   return '无需处理'
 }
@@ -49,15 +63,15 @@ function showContextAction(row: ThesisRow) {
 
 <template>
   <div class="thesis-table-wrap">
-    <table class="thesis-table" role="grid">
+    <table class="thesis-table" :class="{ live }" role="grid">
       <thead>
         <tr>
           <th>论文</th>
           <th>批次</th>
           <th>专业代码 / 名称</th>
-          <th>接入来源</th>
+          <th v-if="!live">接入来源</th>
           <th>状态</th>
-          <th>当前责任</th>
+          <th>{{ live ? '办理进展' : '当前责任' }}</th>
           <th>更新时间</th>
           <th>操作</th>
         </tr>
@@ -71,25 +85,28 @@ function showContextAction(row: ThesisRow) {
           :class="{ 'is-selected': row.id === selectedThesisId }"
           tabindex="0"
           @click="selectRow(row)"
-          @keydown.enter.prevent="selectRow(row)"
-          @keydown.space.prevent="selectRow(row)"
+          @keydown.enter.self.prevent="selectRow(row)"
+          @keydown.space.self.prevent="selectRow(row)"
         >
           <td data-label="论文">
             <strong>{{ row.title }}</strong>
-            <small>{{ row.anonymousId }}</small>
+            <small :title="live ? row.id : undefined">{{ row.anonymousId }}</small>
           </td>
           <td data-label="批次">{{ row.batchName }}</td>
           <td data-label="专业代码 / 名称">
             <code>{{ row.discipline.code }}</code>
             <span>{{ row.discipline.name }}</span>
           </td>
-          <td data-label="接入来源">
+          <td v-if="!live" data-label="接入来源">
             <span class="source-badge" :data-source="row.submissionSource">
               {{ sourceLabels[row.submissionSource] }}
             </span>
           </td>
-          <td data-label="状态"><StatusTag :status="row.stage" /></td>
-          <td data-label="当前责任">
+          <td data-label="状态">
+            <StatusTag v-if="'publication' in row && row.publication?.correctionPending" status="RESULT_PROCESSING" label="更正处理中" />
+            <StatusTag v-else :status="row.stage" />
+          </td>
+          <td :data-label="live ? '办理进展' : '当前责任'">
             <span class="responsibility">{{ responsibilityLabel(row) }}</span>
           </td>
           <td data-label="更新时间">
@@ -97,7 +114,7 @@ function showContextAction(row: ThesisRow) {
           </td>
           <td data-label="操作" class="thesis-table__actions">
             <button
-              v-if="showContextAction(row) && row.allowedActions.includes('EDIT_THESIS')"
+              v-if="(live || showContextAction(row)) && row.allowedActions.includes('EDIT_THESIS')"
               type="button"
               data-action="edit-thesis"
               @click.stop="emitAction('EDIT_THESIS', row)"
@@ -139,7 +156,7 @@ function showContextAction(row: ThesisRow) {
               申请撤回
             </button>
             <button
-              v-if="showContextAction(row) && row.allowedActions.includes('VIEW_RESULT')"
+              v-if="(live || showContextAction(row)) && row.allowedActions.includes('VIEW_RESULT')"
               type="button"
               data-action="view-result"
               @click.stop="emitAction('VIEW_RESULT', row)"
@@ -304,9 +321,29 @@ function showContextAction(row: ThesisRow) {
 
   .thesis-table td {
     display: grid;
-    grid-template-columns: 7rem minmax(0, 1fr);
-    gap: 0.75rem;
-    padding: 0.625rem 0.75rem;
+    grid-template-columns: 6rem minmax(0, 1fr);
+    gap: .15rem .75rem;
+    padding: .5rem .75rem;
+    overflow-wrap: anywhere;
+  }
+
+  .thesis-table td > * {
+    grid-column: 2;
+    justify-self: start;
+  }
+
+  .thesis-table .thesis-table__actions {
+    display: flex;
+    align-items: center;
+    gap: .5rem;
+  }
+
+  .thesis-table__actions::before {
+    flex-basis: 6.25rem;
+  }
+
+  .thesis-table__actions button {
+    min-height: 2.25rem;
   }
 
   .thesis-table td::before {
@@ -315,5 +352,27 @@ function showContextAction(row: ThesisRow) {
     font-size: 0.6875rem;
     font-weight: 650;
   }
+}
+.live { background:white; font-size:.875rem; color:#344960; }
+.live th { background:#f4f7fa; font-size:.8125rem; font-weight:500; color:#506278; }
+.live td { vertical-align:middle; overflow-wrap:anywhere; }
+.live td strong { font-size:.94rem; color:#192d43; }
+.live td small,.live time,.live .responsibility { font-size:.81rem; }
+.live th:last-child { text-align:right; }
+.live .thesis-table__actions { display:table-cell; text-align:right; }
+.live .thesis-table__actions button { min-height:2rem; border:0; background:transparent; padding:.3rem .4rem; }
+.live .thesis-table__actions button:hover { text-decoration:underline; }
+.live .thesis-table__actions [data-action="open-detail"] { color:var(--color-text-secondary); font-weight:500; }
+.live .thesis-table__actions [data-action="view-result"] { background:var(--color-primary);color:white;padding-inline:.8rem; }
+@media(max-width:900px) {
+  .live { background:transparent; }
+  .live tr { background:white; border-radius:.4rem; padding:.55rem .85rem; }
+  .live td { padding:.28rem 0; border:0; grid-template-columns:5rem minmax(0,1fr); gap:.15rem .5rem; }
+  .live td[data-label="论文"] { display:block; }
+  .live td[data-label="论文"]::before,.live .thesis-table__actions::before { display:none; }
+  .live td[data-label="专业代码 / 名称"] { grid-template-columns:5rem auto minmax(0,1fr); }
+  .live td[data-label="专业代码 / 名称"] span { grid-column:3; }
+  .live td[data-label="专业代码 / 名称"]::before { content:'专业'; }
+  .live .thesis-table__actions { display:flex; justify-content:flex-end; border-top:1px solid #dce4ee; margin-top:.4rem; padding-bottom:0; }
 }
 </style>

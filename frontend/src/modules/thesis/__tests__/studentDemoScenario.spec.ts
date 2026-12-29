@@ -7,6 +7,9 @@ import { createScenarioService } from '@/demo/scenarioService'
 import { studentPortalServiceKey } from '@/demo/serviceProvider'
 import type { ScenarioService, StorageLike, StudentScenarioPreset } from '@/demo/types'
 
+import StudentDashboardPage from '../pages/StudentDashboardPage.vue'
+import ThesisEditPage from '../pages/ThesisEditPage.vue'
+import StudentResultPage from '@/modules/result/pages/StudentResultPage.vue'
 import StudentDemoScenarioController from '../components/StudentDemoScenarioController.vue'
 import StudentNotificationList from '@/modules/shared/components/StudentNotificationList.vue'
 
@@ -313,7 +316,7 @@ describe('student demo scenario controller', () => {
   it('locks the real page background while reset confirmation is open', async () => {
     vi.stubEnv('VITE_DEMO_MODE', 'true')
     const service = createScenarioService({ storage: createMemoryStorage(), demoMode: true })
-    const Page = (await import('../pages/StudentDashboardPage.vue')).default
+    const Page = StudentDashboardPage
     const router = createRouter({
       history: createMemoryHistory(),
       routes: [
@@ -369,29 +372,30 @@ describe('student demo scenario controller', () => {
     }
   })
 
-  it.each([
+  const pages = [
     {
       path: '/student/dashboard',
-      page: () => import('../pages/StudentDashboardPage.vue'),
+      page: StudentDashboardPage,
       action: '[data-scenario="EXPERT_REVIEW"]',
       expected: '[data-student-stage="EXPERT_REVIEW"]',
     },
     {
       path: '/student/thesis/edit?thesisId=thesis-main',
-      page: () => import('../pages/ThesisEditPage.vue'),
+      page: ThesisEditPage,
       action: '[data-file-validation="INVALID"]',
       expected: '[data-validation-status="INVALID"]',
     },
     {
       path: '/student/results?thesisId=thesis-main',
-      page: () => import('@/modules/result/pages/StudentResultPage.vue'),
+      page: StudentResultPage,
       action: '[data-scenario="COMPLETED"]',
       expected: '[data-result-total]',
     },
-  ])('refreshes the real service projection on $path after a demo change', async (entry) => {
+  ]
+  it.each(pages)('refreshes the real service projection on $path after a demo change', async (entry) => {
     vi.stubEnv('VITE_DEMO_MODE', 'true')
     const service = createScenarioService({ storage: createMemoryStorage(), demoMode: true })
-    const Page = (await entry.page()).default
+    const Page = entry.page
     const router = createRouter({
       history: createMemoryHistory(),
       routes: [
@@ -423,18 +427,10 @@ describe('student demo scenario controller', () => {
     expect(wrapper.get(entry.expected).exists()).toBe(true)
   })
 
-  it.each([
-    ['/student/dashboard', () => import('../pages/StudentDashboardPage.vue')],
-    ['/student/thesis/edit?thesisId=thesis-main', () => import('../pages/ThesisEditPage.vue')],
-    [
-      '/student/results?thesisId=thesis-main',
-      () => import('@/modules/result/pages/StudentResultPage.vue'),
-    ],
-  ])(
-    'does not expose the demo controller on %s when the env gate is false',
-    async (path, loadPage) => {
+  it.each(pages)(
+    'does not expose the demo controller on $path when the env gate is false',
+    async ({ path, page: Page }) => {
       vi.stubEnv('VITE_DEMO_MODE', 'false')
-      const Page = (await loadPage()).default
       const router = createRouter({
         history: createMemoryHistory(),
         routes: [

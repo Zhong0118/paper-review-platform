@@ -12,7 +12,7 @@ from app.core.security import hash_password
 from app.modules.audit import service as audit_service
 from app.modules.auth import service as auth_service
 from app.modules.auth.deps import CurrentUser
-from app.modules.tenant.models import Tenant
+from app.modules.tenant.models import Organization, Tenant
 from app.modules.user.models import Role, TenantUserMembership, User, UserRoleAssignment
 from app.modules.user.schema import CreateTenantUserInput, ResetPasswordInput, UpdateMemberInput
 
@@ -156,19 +156,48 @@ async def _locked_member(
     return membership, user, assignment
 
 
+async def member_organization_id(
+    session: AsyncSession, tenant_id: UUID, membership_type: str, organization_id: UUID | None,
+) -> UUID:
+    if organization_id is not None and membership_type != "STUDENT":
+        raise AppError("VALIDATION_FAILED", 422, "仅学生可指定所属学院")
+    stmt = select(Organization.id).where(
+        Organization.tenant_id == tenant_id,
+        Organization.parent_id.is_(None) if organization_id is None else Organization.id == organization_id,
+    )
+    if membership_type == "STUDENT":
+        stmt = stmt.where(Organization.org_type == "COLLEGE", Organization.is_active.is_(True))
+    selected = await session.scalar(stmt.limit(1))
+    if selected is None:
+        raise _hidden()
+    return selected
+
+
 async def update_member(
     session: AsyncSession,
     actor: CurrentUser,
     tenant_id: UUID,
     membership_id: UUID,
     data: UpdateMemberInput,
+    request_id: str | None = None,
 ) -> CreatedTenantUser:
     membership, user, assignment = await _locked_member(session, tenant_id, membership_id)
     if membership.updated_at != data.expected_updated_at:
         raise AppError("VERSION_CONFLICT", 409, "数据已变更，请刷新后重试")
+    if data.organization_id is not None:
+        target = await member_organization_id(session, tenant_id, membership.membership_type, data.organization_id)
+        if target != membership.organization_id:
+            await audit_service.record(
+                session, user=actor, action="change_student_college", object_type="membership",
+                object_id=str(membership.id), request_id=request_id,
+                detail={"previous_organization_id": str(membership.organization_id), "organization_id": str(target)},
+            )
+            membership.organization_id = target
     user.display_name = data.display_name
-    user.contact_phone = data.contact_phone
-    user.contact_email = data.contact_email
+    if "contact_phone" in data.model_fields_set:
+        user.contact_phone = data.contact_phone
+    if "contact_email" in data.model_fields_set:
+        user.contact_email = data.contact_email
     membership.display_name = data.display_name
     membership.updated_at = datetime.now(timezone.utc)
     await session.flush()
@@ -269,6 +298,7 @@ def serialize_member(row: tuple[TenantUserMembership, User]) -> dict:
         "membership_id": str(membership.id), "user_id": str(user.id),
         "username": user.username, "display_name": membership.display_name,
         "external_id": membership.external_id, "membership_type": membership.membership_type,
+        "organization_id": str(membership.organization_id),
         "status": user.status, "is_active": membership.is_active,
         "contact_phone": user.contact_phone, "contact_email": user.contact_email,
         "updated_at": membership.updated_at.isoformat(),

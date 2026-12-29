@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, ref } from 'vue'
+import { computed, defineAsyncComponent, nextTick, onMounted, ref } from 'vue'
+import { onBeforeRouteLeave } from 'vue-router'
 
 import RealCorrectionPanel from '@/modules/result/components/RealCorrectionPanel.vue'
 import BlindRail from '@/components/app/BlindRail.vue'
@@ -11,14 +12,18 @@ import { portalMenus } from '@/router/menus'
 import { useAuthStore } from '@/stores/auth'
 
 import CorrectionDetailPanel from '../components/CorrectionDetailPanel.vue'
-import PlatformDemoScenarioController from '@/modules/dispatch/components/PlatformDemoScenarioController.vue'
 
 type ConfirmationKind = 'APPROVE' | 'REJECT'
 
-const service = useScenarioService()
 const authStore = useAuthStore()
 /** 演示场景控制器：仅 VITE_DEMO_MODE=true 时渲染入口（见 Task 10）。 */
 const demoEnabled = import.meta.env.VITE_DEMO_MODE === 'true'
+const service = demoEnabled ? useScenarioService() : null
+const PlatformDemoScenarioController = demoEnabled
+  ? defineAsyncComponent(() => import('@/modules/dispatch/components/PlatformDemoScenarioController.vue'))
+  : null
+const realPanel = ref<InstanceType<typeof RealCorrectionPanel>>()
+onBeforeRouteLeave(() => realPanel.value?.canLeave() ?? true)
 const demoDialogOpen = ref(false)
 
 const rows = ref<CorrectionRequest[]>([])
@@ -72,6 +77,7 @@ async function restoreOverlayOpener() {
 }
 
 async function refreshRows() {
+  if (!service) return
   rows.value = await service.listCorrectionRequests()
 }
 
@@ -88,6 +94,7 @@ async function loadRequests() {
 }
 
 async function openDetail(request: CorrectionRequest) {
+  if (!service) return
   rememberOverlayOpener()
   selectedId.value = request.id
   versions.value = await service.listReviewVersions(request.taskId)
@@ -139,7 +146,7 @@ function handleConfirmationKeydown(event: KeyboardEvent) {
 async function confirmAction() {
   const request = selectedRequest.value
   const action = confirmationAction.value
-  if (!request || !action || actionPending.value) return
+  if (!service || !request || !action || actionPending.value) return
   if (!opinion.value.trim()) return
 
   actionPending.value = true
@@ -180,9 +187,10 @@ onMounted(() => {
     :user-name="authStore.user?.displayName ?? '陈岚'"
     :background-locked="Boolean(confirmationAction) || Boolean(selectedRequest) || demoDialogOpen"
   >
-    <RealCorrectionPanel v-if="!demoEnabled" mode="platform" />
+    <RealCorrectionPanel v-if="!demoEnabled" ref="realPanel" mode="platform" />
     <div v-else ref="pageRoot" class="correction-page">
       <PlatformDemoScenarioController
+        v-if="PlatformDemoScenarioController"
         :enabled="demoEnabled"
         @changed="loadRequests"
         @reset-dialog-change="demoDialogOpen = $event"

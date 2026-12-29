@@ -41,9 +41,13 @@ async def test_published_snapshot_survives_current_summary_change(independent_se
         summary = (await session.execute(select(ResultSummary))).scalar_one()
         summary.total = 70
         await session.commit()
+    queue = await client.get('/api/v1/school-review/result-queue', headers=auth(school))
+    row, = queue.json()['data']
+    assert row['quality']['total'] == before.json()['data']['total']
+    assert row['quality']['outcome'] == before.json()['data']['outcome']['code']
     pdf = await client.get(pdf_url, headers=auth(school))
     assert pdf.status_code == 200
-    assert f"总分：{before.json()['data']['total']}" in pdf_text(pdf)
+    assert f"总分：{before.json()['data']['total']}" in pdf_text(pdf, thesis['id'], 1)
     after = await client.get(url, headers=auth(student))
     assert after.status_code == 200, after.text
     assert after.json()['data'] == before.json()['data']
@@ -74,13 +78,16 @@ async def test_publication_contains_bound_immutable_snapshot(independent_session
         assert len(publication.snapshot['items']) == 1
 
 
-def pdf_text(response):
+def pdf_text(response, thesis_id, publication_no):
     from io import BytesIO
     from pypdf import PdfReader
     assert response.headers['content-type'] == 'application/pdf'
     assert response.headers['cache-control'] == 'no-store'
     doc = PdfReader(BytesIO(response.content))
     result = ''.join(page.extract_text() for page in doc.pages)
+    reference = thesis_id[:8]
+    assert f'论文编号：{reference}' in result.splitlines()
+    assert response.headers['content-disposition'] == f'attachment; filename="review-{reference}-v{publication_no}.pdf"'
     for private in ('周明远', 'expert.zhou', '专家私有申请理由', '学校私有核对理由','不公开的分项意见','私有优点'):
         assert private not in result + str(doc.metadata) + response.headers['content-disposition']
     for dimension in ('选题价值','文献与理论基础','研究方法','创新性','写作与学术规范','研究成果与工作量'):
@@ -118,12 +125,27 @@ async def test_correction_requires_school_activation_with_real_rls():
                 headers=auth(platform, 'correction-approve'),
                 json={'version': item['version'], 'decision': 'APPROVE', 'reason': '批准核对'})
             assert approved.status_code == 200, approved.text
+            tasks = (await client.get('/api/v1/expert/tasks', headers=auth(expert))).json()['data']
+            assert [row['id'] for row in tasks if row['correction_required']] == [str(task)]
+            assert '专家私有申请理由' not in str(tasks)
+            partial = {**VALID_DRAFT, 'topicValue': 0, 'innovation': None}
+            draft = await client.put(f'/api/v1/expert-corrections/{rid}/draft',
+                headers=auth(expert, 'partial-draft'),
+                json={'version': approved.json()['data']['version'], 'payload': partial})
+            assert draft.status_code == 200, draft.text
+            saved = draft.json()['data']
+            assert saved['draft_payload']['topicValue'] == 0 and saved['draft_payload']['innovation'] is None
+            blocked = await client.post(f'/api/v1/expert-corrections/{rid}:submit',
+                headers=auth(expert, 'incomplete'), json={'version': saved['version'], 'payload': partial})
+            assert blocked.status_code == 422
             corrected = await client.post(f'/api/v1/expert-corrections/{rid}:submit',
                 headers=auth(expert, 'correction-submit'),
-                json={'version': approved.json()['data']['version'],
+                json={'version': saved['version'],
                       'payload': {**VALID_DRAFT, 'topicValue': 15, 'literatureTheory': 15, 'methodology': 20,
                                   'revisionAdvice': REVISED_ADVICE, 'strengths': '私有优点', 'evaluations': {'topicValue':'不公开的分项意见'}}})
             assert corrected.status_code == 200, corrected.text
+            tasks = (await client.get('/api/v1/expert/tasks', headers=auth(expert))).json()['data']
+            assert not any(row['correction_required'] for row in tasks)
             url = f'/api/v1/my/theses/{runtime.thesis_id}/published-result'
             before = await client.get(url, headers=auth(student))
             batch = (await client.get(f'/api/v1/school-review/theses/{runtime.thesis_id}',headers=auth(school))).json()['data']['review_batch']['id']
@@ -134,13 +156,29 @@ async def test_correction_requires_school_activation_with_real_rls():
             pdf_url = f'/api/v1/school-review/theses/{runtime.thesis_id}/published-review.pdf'
             exported = await client.get(pdf_url, headers=auth(school))
             assert exported.status_code == 200
-            document = pdf_text(exported)
+            document = pdf_text(exported, runtime.thesis_id, 1)
             assert '总分：80' in document and '发布版本：1' in document
+            assert before.json()['data']['publication_no'] == 1
+            assert before.json()['data']['published_at']
             public_item(before.json()['data'], '补充对照')
             public_item((await client.get(url, headers=auth(supervisor))).json()['data'], '补充对照')
             assert '补充对照' in document and REVISED_ADVICE not in document
             assert before.json()['data']['total'] == 80
             assert before.json()['data'].get('correction_pending') is True
+            async def queue_quality():
+                response = await client.get('/api/v1/school-review/result-queue', headers=auth(school))
+                assert response.status_code == 200, response.text
+                paper, = response.json()['data']
+                return paper['quality']
+
+            assert await queue_quality() == {'total': 80, 'outcome': 'PASS', 'check_codes': []}
+            async def student_list_publication():
+                listing = await client.get('/api/v1/theses', headers=auth(student))
+                row = next(t for t in listing.json()['data'] if t['id'] == str(runtime.thesis_id))
+                assert '私有' not in listing.text and REVISED_ADVICE not in listing.text
+                return row.get('publication')
+
+            assert await student_list_publication() == {'publication_no': 1, 'correction_pending': True}
             async with runtime.session_factory() as session:
                 await bind_candidate_identity(session, verified_access_claims(school['access_token']))
                 assert await session.scalar(text("SELECT count(*) FROM review_correction_notes WHERE note_kind='EXPERT_REQUEST'")) == 0
@@ -174,8 +212,32 @@ async def test_correction_requires_school_activation_with_real_rls():
             pdf_url = f'/api/v1/school-review/theses/{runtime.thesis_id}/published-review.pdf'
             exported = await client.get(pdf_url, headers=auth(school))
             assert exported.status_code == 200
-            document = pdf_text(exported)
+            document = pdf_text(exported, runtime.thesis_id, 2)
             assert '总分：90' in document and '发布版本：2' in document
+            assert after.json()['data']['publication_no'] == 2
+            objections_url = f'/api/v1/my/theses/{runtime.thesis_id}/objections'
+            for fields in ({'expected_publication_no': 1}, {}):
+                stale = await client.post(objections_url, headers=auth(student, 'obj-old'),
+                                          json={'reason': '对第一版提出复核', **fields})
+                assert stale.status_code == 409 and stale.json()['code'] == 'VERSION_CONFLICT'
+            assert (await client.get(objections_url, headers=auth(student))).json()['data'] == []
+            current = await client.post(objections_url, headers=auth(student, 'obj-new'),
+                                        json={'reason': '第二版细目核实', 'expected_publication_no': 2})
+            assert current.status_code == 200, current.text
+            assert current.json()['data']['publication_no'] == 2
+            school_list = await client.get('/api/v1/school-review/objections', headers=auth(school))
+            assert school_list.json()['data'][0]['publication_no'] == 2
+            assert school_list.json()['data'][0]['current_publication_no'] == 2
+            from sqlalchemy.exc import DBAPIError
+            async with runtime.session_factory() as session:
+                await bind_candidate_identity(session, verified_access_claims(school['access_token']))
+                with pytest.raises(DBAPIError, match='objection publication is immutable'):
+                    await session.execute(text('UPDATE objections SET publication_no=1 WHERE id=:id'),
+                                          {'id': current.json()['data']['id']})
+            from tests.test_rule_snapshot_migration import migrate
+            down = migrate(runtime.schema, 'downgrade', '0034_public_revision_advice')
+            assert down.returncode != 0 and 'would discard objection publication numbers' in down.stderr
+            assert after.json()['data']['published_at'] > before.json()['data']['published_at']
             public_item(after.json()['data'], REVISED_ADVICE)
             public_item((await client.get(url, headers=auth(supervisor))).json()['data'], REVISED_ADVICE)
             assert REVISED_ADVICE in document
@@ -185,7 +247,9 @@ async def test_correction_requires_school_activation_with_real_rls():
                 public_item(first, '补充对照')
                 public_item(second, REVISED_ADVICE)
             assert after.json()['data']['total'] == 90
+            assert await queue_quality() == {'total': 90, 'outcome': 'PASS', 'check_codes': []}
             assert after.json()['data'].get('correction_pending') is False
+            assert await student_list_publication() == {'publication_no': 2, 'correction_pending': False}
             effective = await client.get(f'/api/v1/expert/tasks/{task}/result', headers=auth(expert))
             assert effective.json()['data']['topicValue'] == 15
             async with runtime.session_factory() as session:
@@ -206,9 +270,50 @@ async def test_correction_requires_school_activation_with_real_rls():
             assert after.json()['data']['effective_revision_id'] == activated.json()['data']['revision']['id']
             school_result = await client.get(f'/api/v1/school-review/theses/{runtime.thesis_id}/results',
                 headers=auth(school))
+            for key in ('publication_no', 'published_at'):
+                assert school_result.json()['data'][key] == after.json()['data'][key]
             public_item(school_result.json()['data'], REVISED_ADVICE, school=True)
             assert school_result.json()['data']['base_result_id'] == base
             assert school_result.json()['data']['effective_revision_id'] == after.json()['data']['effective_revision_id']
+
+            # A later correction compares against the last effective revision, not the original result.
+            requested = await client.post(f'/api/v1/expert-tasks/{task}/corrections',
+                headers=auth(expert, 'next-request'), json={'base_result_id': base,
+                    'base_revision_id': after.json()['data']['effective_revision_id'], 'reason': '再次核对分项'})
+            assert requested.status_code == 200, requested.text
+            next_id = requested.json()['data']['id']
+            approved = await client.post(f'/api/v1/platform-review/corrections/{next_id}:decide',
+                headers=auth(platform, 'next-approve'), json={'version': 1, 'decision': 'APPROVE', 'reason': '继续核对'})
+            assert approved.status_code == 200, approved.text
+            resubmitted = await client.post(f'/api/v1/expert-corrections/{next_id}:submit',
+                headers=auth(expert, 'next-submit'), json={'version': 2, 'payload': VALID_DRAFT})
+            assert resubmitted.status_code == 200, resubmitted.text
+            history = await client.get('/api/v1/school-review/corrections', headers=auth(school))
+            assert history.status_code == 200, history.text
+            latest, original = history.json()['data']
+            assert [latest['id'], original['id']] == [next_id, rid]
+            assert latest['before']['total'] == original['revision']['total'] == 90
+            assert latest['revision']['total'] == original['before']['total'] == 80
+            assert latest['notes'] == []
+            assert [note['kind'] for note in original['notes']] == ['SCHOOL_DECISION']
+            assert 'draft_payload' not in latest
+            assert (await client.get(url, headers=auth(student))).json()['data']['total'] == 90
+
+            # The objection stays bound to publication 2 after publication 3 goes live.
+            activated_again = await client.post(f'/api/v1/school-review/corrections/{next_id}:activate',
+                headers=auth(school, 'next-activate'),
+                json={'version': resubmitted.json()['data']['version'], 'reason': '复核完毕'})
+            assert activated_again.status_code == 200, activated_again.text
+            assert (await client.get(url, headers=auth(student))).json()['data']['publication_no'] == 3
+            oid = current.json()['data']['id']
+            source = f'/api/v1/school-review/objections/{oid}/publication'
+            bound = await client.get(source, headers=auth(school))
+            assert bound.status_code == 200, bound.text
+            expected = {k: after.json()['data'][k] for k in (
+                'thesis_id', 'publication_no', 'published_at', 'total', 'items', 'rule_snapshot', 'outcome')}
+            assert bound.json()['data'] == {'objection_id': oid, **expected}
+            for actor in (student, supervisor, expert, platform):
+                assert (await client.get(source, headers=auth(actor))).status_code == 403
 
 
 @pytest.mark.asyncio
@@ -458,8 +563,66 @@ async def test_pending_projection_cannot_be_shadowed_by_temporary_table():
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize('stage', ['REQUESTED', 'APPROVED', 'AWAITING_SCHOOL'])
+async def test_terminated_round_keeps_correction_history_without_pending_work(stage):
+    from httpx import ASGITransport, AsyncClient
+    from scripts.acceptance_server import acceptance_environment
+    from tests.helpers import login
+    from tests.test_review import VALID_DRAFT
+
+    async with acceptance_environment('accepted') as runtime:
+        async with AsyncClient(transport=ASGITransport(app=runtime.app), base_url='http://test') as client:
+            expert, platform, school = [await login(client, name, runtime.seed_password)
+                for name in ('expert.zhou', 'platform.chen', 'school.wang')]
+
+            async def get(path, actor):
+                reply = await client.get('/api/v1/' + path, headers=auth(actor))
+                assert reply.status_code == 200, reply.text
+                return reply.json()['data']
+
+            async def post(path, actor, body):
+                reply = await client.post('/api/v1/' + path, headers=auth(actor, path), json=body)
+                assert reply.status_code == 200, reply.text
+                return reply.json()['data']
+
+            task = runtime.task_id
+            await post(f'expert/tasks/{task}:submit-final', expert, VALID_DRAFT)
+            path = f'expert-tasks/{task}/corrections'
+            base = await get(path, expert)
+            row = await post(path, expert, dict(base_result_id=base['base_result_id'], base_revision_id=None,
+                                                reason='仅专家和平台可见的申请'))
+            rid = row['id']
+            if stage != 'REQUESTED':
+                row = await post(f'platform-review/corrections/{rid}:decide', platform,
+                                 dict(version=row['version'], decision='APPROVE', reason='请核对'))
+            if stage == 'AWAITING_SCHOOL':
+                row = await post(f'expert-corrections/{rid}:submit', expert, dict(
+                    version=row['version'], payload={**VALID_DRAFT, 'revisionAdvice': REVISED_ADVICE}))
+            assert row['status'] == stage
+            thesis_url = f'school-review/theses/{runtime.thesis_id}'
+            paper = await get(thesis_url, school)
+            closeout = f"school-admin/batches/{paper['review_batch']['id']}/closeout"
+            assert bool((await get(closeout, school))['corrections']) == (stage == 'AWAITING_SCHOOL')
+            assert (await get('expert/tasks', expert))[0]['correction_required'] == (stage == 'APPROVED')
+            await post(thesis_url + ':terminate', school, dict(version=paper['version'], reason='停止本次送审'))
+            assert (await get(closeout, school))['corrections'] == []
+            assert not (await get('expert/tasks', expert))[0]['correction_required']
+            assert (await get(thesis_url + '/results', school))['correction_state'] is None
+            history, = await get('platform-review/corrections', platform)
+            assert history['id'] == rid and history['status'] == stage and history['round_closed']
+            context = await get(path, expert)
+            assert context['round_closed'] and context['requests'][0]['id'] == rid
+            if stage == 'AWAITING_SCHOOL':
+                school_history, = await get('school-review/corrections', school)
+                assert school_history['round_closed'] and '仅专家和平台可见的申请' not in str(school_history)
+                reply = await client.post(f'/api/v1/school-review/corrections/{rid}:activate',
+                    headers=auth(school, 'stale-activation'), json=dict(version=row['version'], reason='旧页确认'))
+                assert reply.status_code == 409
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize('ending', ['platform_reject', 'school_reject', 'activate_before_publish'])
-async def test_correction_terminal_paths_preserve_expected_publication(ending):
+async def test_correction_terminal_paths_preserve_expected_publication(ending, monkeypatch):
     from httpx import ASGITransport, AsyncClient
     from scripts.acceptance_server import acceptance_environment
     from tests.helpers import login
@@ -474,6 +637,20 @@ async def test_correction_terminal_paths_preserve_expected_publication(ending):
                 original = await client.post(f'/api/v1/expert/tasks/{runtime.task_id}:submit-final',
                     headers=auth(expert), json=VALID_DRAFT)
                 assert original.status_code == 200, original.text
+                school_url = f'/api/v1/school-review/theses/{runtime.thesis_id}/results'
+                old = (await client.get(school_url, headers=auth(school))).json()['data']
+                from datetime import timedelta
+                from app.shared import time_scope
+
+                future = time_scope.utc_now() + timedelta(days=420)
+                monkeypatch.setattr(time_scope, 'utc_now', lambda: future)
+
+                async def earlier_pending():
+                    response = await client.get('/api/v1/school-review/result-queue?time_scope=past_year', headers=auth(school))
+                    assert response.json()['data'] == []
+                    return response.headers['X-Earlier-Pending']
+
+                assert await earlier_pending() == '1'
             context = (await client.get(f'/api/v1/expert-tasks/{runtime.task_id}/corrections',
                 headers=auth(expert))).json()['data']
             request_body = {'base_result_id': context['base_result_id'],
@@ -483,6 +660,21 @@ async def test_correction_terminal_paths_preserve_expected_publication(ending):
             assert requested.status_code == 200, requested.text
             row = requested.json()['data']
             rid = row['id']
+
+            async def check_progress(state):
+                progress = await client.get('/api/v1/school-review/progress', headers=auth(school))
+                assert progress.status_code == 200, progress.text
+                paper = next(p for p in progress.json()['data']['items'] if p['thesis_id'] == str(runtime.thesis_id))
+                assert paper['correction_state'] == state
+                assert paper['publication_no'] == (None if ending == 'activate_before_publish' else 1)
+                assert '核对评分' not in progress.text and rid not in progress.text and 'expert_id' not in progress.text
+
+            await check_progress('IN_PROGRESS')
+            if ending == 'activate_before_publish':
+                waiting = (await client.get(school_url, headers=auth(school))).json()['data']
+                assert waiting['correction_state'] == 'IN_PROGRESS'
+                assert '核对评分' not in str(waiting)
+                assert await earlier_pending() == '0'
             decided = await client.post(f'/api/v1/platform-review/corrections/{rid}:decide',
                 headers=auth(platform, 'terminal-decide'), json={'version': row['version'],
                     'decision': 'REJECT' if ending == 'platform_reject' else 'APPROVE', 'reason': '核对决定'})
@@ -494,6 +686,19 @@ async def test_correction_terminal_paths_preserve_expected_publication(ending):
                         'payload': {**VALID_DRAFT, 'topicValue': 15, 'literatureTheory': 15, 'methodology': 20, 'revisionAdvice': REVISED_ADVICE}})
                 assert submitted.status_code == 200, submitted.text
                 row = submitted.json()['data']
+                await check_progress('AWAITING_SCHOOL')
+                if ending == 'activate_before_publish':
+                    queue = (await client.get('/api/v1/school-review/result-queue', headers=auth(school))).json()['data']
+                    assert queue[0]['correction_state'] == 'AWAITING_SCHOOL'
+                    assert await earlier_pending() == '1'
+                    assert queue[0]['allowed_actions'] == []
+                    assert (await client.get(school_url, headers=auth(school))).json()['data']['correction_state'] == 'AWAITING_SCHOOL'
+                    url = '/api/v1/school-review/corrections'
+                    for target, expected in [(runtime.thesis_id, [rid]), (runtime.task_id, [])]:
+                        visible = await client.get(url, params={'thesis_id':target}, headers=auth(school))
+                        assert visible.status_code == 200, visible.text
+                        assert [record['id'] for record in visible.json()['data']] == expected
+                        assert '核对评分' not in visible.text
                 action = 'activate' if ending == 'activate_before_publish' else 'reject'
                 confirmed = await client.post(f'/api/v1/school-review/corrections/{rid}:{action}',
                     headers=auth(school, 'terminal-school'),
@@ -503,13 +708,25 @@ async def test_correction_terminal_paths_preserve_expected_publication(ending):
             expected_status = {'platform_reject': 'REJECTED', 'school_reject': 'SCHOOL_REJECTED',
                                'activate_before_publish': 'ACTIVATED'}[ending]
             assert row['status'] == expected_status
+            await check_progress(None)
             if ending == 'activate_before_publish':
                 current = await client.get(f'/api/v1/school-review/theses/{runtime.thesis_id}/results',
                     headers=auth(school))
                 public_item(current.json()['data'], REVISED_ADVICE, school=True)
+                stale = await client.post(f'/api/v1/school-review/theses/{runtime.thesis_id}:publish',
+                    headers=auth(school, 'stale-before-activation'), json={'version':old['version']})
+                assert stale.status_code == 409, stale.text
+                assert stale.json()['code'] == 'VERSION_CONFLICT'
+                assert current.json()['data']['correction_state'] is None
                 published = await client.post(f'/api/v1/school-review/theses/{runtime.thesis_id}:publish',
                     headers=auth(school, 'terminal-publish'), json={'version': current.json()['data']['version']})
                 assert published.status_code == 200, published.text
+                replay = await client.post(f'/api/v1/school-review/theses/{runtime.thesis_id}:publish',
+                    headers=auth(school, 'terminal-publish'), json={'version': current.json()['data']['version']})
+                assert replay.json()['data'] == published.json()['data']
+                late = await client.post(f'/api/v1/school-review/theses/{runtime.thesis_id}:publish',
+                    headers=auth(school, 'other-window'), json={'version': old['version']})
+                assert late.status_code == 409 and late.json()['code'] == 'VERSION_CONFLICT', late.text
             result = await client.get(f'/api/v1/my/theses/{runtime.thesis_id}/published-result', headers=auth(student))
             assert result.status_code == 200, result.text
             assert result.json()['data']['total'] == (90 if ending == 'activate_before_publish' else 80)
@@ -519,6 +736,34 @@ async def test_correction_terminal_paths_preserve_expected_publication(ending):
                 again = await client.post(f'/api/v1/expert-tasks/{runtime.task_id}/corrections',
                     headers=auth(expert, 'terminal-new-request'), json=request_body)
                 assert again.status_code == 200, again.text
+
+                # A second request must not add per-record queries or expose private notes.
+                from sqlalchemy import event
+                statements = []
+                def capture(conn, cursor, statement, params, context, many):
+                    if statement.lstrip().upper().startswith('SELECT'):
+                        statements.append(statement)
+                engine = runtime.engine.sync_engine
+                event.listen(engine, 'before_cursor_execute', capture)
+                try:
+                    listing = await client.get('/api/v1/platform-review/corrections', headers=auth(platform))
+                finally:
+                    event.remove(engine, 'before_cursor_execute', capture)
+                assert listing.status_code == 200, listing.text
+                records = listing.json()['data']
+                assert [record['id'] for record in records] == [again.json()['data']['id'], rid]
+                assert all('draft_payload' not in record and 'before' not in record for record in records)
+                assert [note['kind'] for note in records[0]['notes']] == ['EXPERT_REQUEST']
+                assert len(records[1]['notes']) == (2 if ending == 'platform_reject' else 3)
+                for table in ('review_correction_notes', 'review_result_revisions', 'expert_tasks'):
+                    assert sum(f'FROM {table}' in stmt for stmt in statements) == 1, table
+                listing = await client.get('/api/v1/school-review/corrections', headers=auth(school))
+                assert listing.status_code == 200, listing.text
+                assert '核对评分' not in listing.text
+                if ending == 'school_reject':
+                    previous = next(r for r in listing.json()['data'] if r['id'] == rid)
+                    assert previous['before']['total'] == 80
+                    assert previous['revision']['total'] == 90
 
 
 @pytest.mark.asyncio
@@ -568,7 +813,7 @@ async def test_legacy_publication_remains_exactly_as_released_after_guard_upgrad
                 data = (await client.get(url, headers=auth(actor))).json()['data']
                 assert data['snapshot_schema_version'] == 1
                 assert 'revision_advice' not in data['items'][0] and VALID_DRAFT['revisionAdvice'] not in str(data)
-            document = pdf_text(await client.get(school_url+'/published-review.pdf', headers=auth(school)))
+            document = pdf_text(await client.get(school_url+'/published-review.pdf', headers=auth(school)), runtime.thesis_id, 1)
             assert '该发布版本未收录修改建议' in document and VALID_DRAFT['revisionAdvice'] not in document
 
 

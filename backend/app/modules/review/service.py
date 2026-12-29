@@ -15,13 +15,14 @@ from app.shared.enums import ExpertTaskStatus, ThesisStage, RoundStatus
 from app.modules.review.rules import validate_rule_snapshot
 
 
-class ReviewPayload(BaseModel):
-    topicValue: StrictInt
-    literatureTheory: StrictInt
-    methodology: StrictInt
-    innovation: StrictInt
-    writingStandards: StrictInt
-    resultsWorkload: StrictInt
+class ReviewDraftPayload(BaseModel):
+    # A cleared field must survive a full draft replacement without becoming a zero.
+    topicValue: StrictInt | None
+    literatureTheory: StrictInt | None
+    methodology: StrictInt | None
+    innovation: StrictInt | None
+    writingStandards: StrictInt | None
+    resultsWorkload: StrictInt | None
     recommendation: str = ""
     strengths: str = ""
     issues: str = ""
@@ -30,8 +31,17 @@ class ReviewPayload(BaseModel):
     evaluations: dict[str, str] = Field(default_factory=dict)
 
 
-class ReviewDraftWrite(ReviewPayload):
+class ReviewDraftWrite(ReviewDraftPayload):
     expected_revision: StrictInt = Field(ge=0)
+
+
+class ReviewPayload(ReviewDraftPayload):
+    topicValue: StrictInt
+    literatureTheory: StrictInt
+    methodology: StrictInt
+    innovation: StrictInt
+    writingStandards: StrictInt
+    resultsWorkload: StrictInt
 
 
 class CheckAck(BaseModel):
@@ -47,17 +57,23 @@ class ReviewSubmission(ReviewPayload):
     check_ack: CheckAck | None = None
 
 
-def validate_for_submit(payload: ReviewPayload, rule_snapshot: dict) -> None:
+def validate_score_ranges(payload: ReviewDraftPayload, rule_snapshot: dict) -> None:
     rule = validate_rule_snapshot(rule_snapshot)
     for dimension in rule["dimensions"]:
         key, max_score = dimension["key"], dimension["max_score"]
         value = getattr(payload, key)
-        if value < 0 or value > max_score:
+        if value is not None and not 0 <= value <= max_score:
             raise AppError("VALIDATION_FAILED", 422, f"{key} 分值应在 0–{max_score} 之间")
+
+
+def validate_for_submit(payload: ReviewPayload, rule_snapshot: dict) -> None:
+    validate_score_ranges(payload, rule_snapshot)
     if not payload.overallComment.strip():
         raise AppError("VALIDATION_FAILED", 422, "总体评价为必填项")
     if not payload.issues.strip():
         raise AppError("VALIDATION_FAILED", 422, "主要问题为必填项")
+    if not payload.revisionAdvice.strip():
+        raise AppError("VALIDATION_FAILED", 422, "修改建议为必填项")
 
 
 def total_score(payload: ReviewPayload, rule_snapshot: dict) -> int:
@@ -96,6 +112,8 @@ async def save_draft(session: AsyncSession, user: CurrentUser, task_id: UUID, pa
     task = await get_task_for_expert(session, user, task_id, for_update=True)
     if task.status != ExpertTaskStatus.IN_REVIEW:
         raise AppError("STATE_TRANSITION_DENIED", 409, "当前状态不允许保存草稿")
+    rule = await session.scalar(select(ReviewRound.rule_snapshot).where(ReviewRound.id == task.round_id))
+    validate_score_ranges(payload, rule)
     data = payload.model_dump(exclude={"expected_revision"})
     # The same parent lock serializes first INSERT, updates and final submission.
     draft = (await session.execute(select(ReviewDraft).where(ReviewDraft.task_id == task_id)
@@ -134,7 +152,7 @@ async def submit_final(session: AsyncSession, user: CurrentUser, task_id: UUID, 
     validate_for_submit(payload, rule)
     from app.modules.review.comment_checks import confirm_checks
     from app.modules.review.comment_similarity import checked_report
-    report = await checked_report(session, user, task.id, payload.model_dump(), rule)
+    report = await checked_report(session, user, task, round_, payload.model_dump())
     check_summary = confirm_checks(payload.model_dump(), rule, check_ack, user.id, report=report)
     existing = (
         await session.execute(

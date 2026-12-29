@@ -17,6 +17,8 @@
 - 若真实旧数据不能确定性回填、需要偏离规格权限/锁序、同一问题两次修复失败，记录最小用例和具体阻断，停止依赖工作。
 
 ## 操作范围
+退回、撤回或检测失败后，新草稿可能沿用旧版 PDF。学生端文件引用上的 `requires_reupload_for_transform` 表示转换前须重新上传。按原稿、匿名稿分别判断，不把旧文件带入转换来源。通过弹窗上传的同用途来源仅用于生成预览，确认应用前保留原绑定。直接使用旧来源仍由服务端拒绝。
+
 仅学生本人DRAFT且版本is_editable的材料可处理；学校不得因此获得代传/编辑论文能力。平台、专家、导师和管理员均不能执行转换。其他角色如需编辑，另立权限设计。
 选择当前草稿已完成上传且完整性有效的同purpose PDF；original与anonymous不可混合。merge按用户给定文件顺序/页序输出一个PDF；extract显式选页输出一个新PDF（界面拆分为每次生成一个片段，可重复操作）；delete_pages用补集生成新PDF，禁止空输出。不能宣称一次生成多个分册的批处理。
 最多10个源文件，合计输入和输出均不超过当前max_upload_bytes，输出最多1000页；当前项目为单purpose绑定一文件，多源合并允许使用同草稿上传会话中已完成但尚未绑定的文件，必须仍有upload_version_id归属。不得从历史已送审文件或任意storage_key取输入。
@@ -24,9 +26,9 @@
 ## 安全转换与提交契约
 POST `/api/v1/theses/{id}/pdf-transforms` `{expected_version,purpose,operation,sources:[{file_id,pages:[1,2]}]}`，服务端推导路径/sha。operation MERGE|EXTRACT|DELETE_PAGES，页码1-based且在范围内；EXTRACT/MERGE允许明确顺序但拒绝重复页（防误操作），DELETE_PAGES页码表示删除集合。
 请求校验身份和源摘要后，在本次专有临时目录运行受限子进程pypdf转换；仅传服务端生成的文件路径及页码计划，禁用外部文件引用、脚本/附件/表单等主动内容，不支持输入则422。子进程限制60秒、512MiB可用内存（Mac/Linux现有执行环境，资源限制不可用则启动检查报不支持，不能静默无界运行）。终止仅本次子进程；清理只针对本次创建并核对归属的临时目录。
-计算在数据库锁外；生成后论文→相关文件稳定UUID排序锁，重新校验DRAFT/current_version/sourceSHA。状态变化409，不绑定结果。幂等以来源版本、来源SHA、操作和页码摘要绑定，相同请求只返回同一成品。
+计算在数据库锁外；生成后论文→相关文件稳定UUID排序锁，重新校验DRAFT/current_version/sourceSHA。状态变化409，不绑定结果。幂等以来源版本、来源 SHA、操作和页码摘要绑定。相同有效请求复用成品，旧键始终对应原操作。取消后可用新键按原页码生成新预览，原记录保持已取消且不可应用。
 生成新的FileObject（server_computed_sha、来源操作审计），通过现有上传完成语义校验并保存为待确认成品，不立刻替换ThesisVersionFile。返回 `{operation_id,new_file_id,page_count,source_version,status:'READY'}`，预览通过既有文件授权且仍受草稿所有权约束；复用文件授权需明确允许该草稿所属且完成的未绑定成品，不开放任意未绑定文件。
-POST `/pdf-transforms/{operation_id}:apply` `{expected_version}`仅绑定该成品到原purpose；事务内重查条件、标记操作APPLIED。并发重复apply只绑定一次。已过期操作409。取消只解除待用成品标记，不删除来源文件。新增pdf_transform_operations保存来源/状态/输出关联，FORCE RLS学生本人可读写，仅白名单状态字段可更新。
+通过 `POST /files/{file_id}:complete-transform-source` 完成来源上传，不改变草稿绑定。调用 `POST /pdf-transforms/{operation_id}:apply` 时在请求体传入 `{expected_version}`，在 `If-Draft-Revision` 请求头传入草稿内容修订值。事务内重新校验，只替换同一用途的材料并将操作标记为 APPLIED。并发重复应用只绑定一次。已过期操作返回 409。取消只解除待用成品标记，不删除来源文件。`pdf_transform_operations` 保存来源、状态和输出关联，启用 FORCE RLS，学生本人可读写，仅白名单状态字段可更新。
 新绑定使既有匿名报告不再匹配；重新检测确认后才能送审。审计记ID、页数、动作、哈希，不写文件正文。结果文件不保留原Info/XMP身份元数据，但仍必须检测，不能宣称已经匿名。
 
 ## 验收

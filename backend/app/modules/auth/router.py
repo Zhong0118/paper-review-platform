@@ -3,9 +3,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.response import ok
 from app.db.session import get_auth_session, get_session
-from app.modules.auth.deps import CurrentUser, get_current_user
+from app.modules.auth.deps import CurrentUser, get_current_user, require_roles
 from app.modules.auth.schemas import LoginRequest, LogoutRequest, RefreshRequest
 from app.modules.auth import service as auth_service
+from app.shared.enums import RoleCode
 
 router = APIRouter(prefix="/api/v1/auth", tags=["auth"])
 
@@ -47,7 +48,7 @@ async def me(
 @me_router.get("/me/eligibility")
 async def me_eligibility(
     request: Request,
-    current: CurrentUser = Depends(get_current_user),
+    current: CurrentUser = Depends(require_roles(RoleCode.STUDENT)),
     session: AsyncSession = Depends(get_session),
 ):
     data = await auth_service.eligibility_payload(session, current.id, current.tenant_id)

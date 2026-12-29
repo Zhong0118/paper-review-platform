@@ -28,19 +28,22 @@ async function publish(){
   const own=epoch;busy.value=true;error.value=''
   try{
     const result=await publishPrograms(payload,preview.value.fingerprint)
-    if(own===epoch){notice.value=`已发布 ${result.year} 年第 ${result.revision} 版，共 ${result.count} 项；请在批次页绑定。`;preview.value=null;payload=null}
+    if(own===epoch){
+      const next=result.selectable_count ? '可在批次页绑定。' : '请先核对专业启用状态和本校开放学科。'
+      notice.value=`已发布 ${result.year} 年第 ${result.revision} 版，共 ${result.count} 项，启用 ${result.active_count} 项，当前可选 ${result.selectable_count} 项。${next}`
+      preview.value=null;payload=null
+    }
   }catch(e){if(own===epoch){error.value=failure(e);preview.value=null;payload=null}}
   finally{busy.value=false}
 }
 </script>
-<template><section class="program-import"><h2>校内专业目录</h2>
-<p>按校方正式文件导入。同一年度内保留未出现在文件中的条目；停用须显式填写。发布新版本不会更换已绑定批次。</p>
+<template><section class="program-import">
 <a href="/school-program-template.csv" download>下载 CSV 表头模板</a>
 <div class="fields"><label>目录年度<input type="number" v-model.number="year" min="1900" max="2199"></label>
 <label>校方出处<input v-model="source" maxlength="512" placeholder="正式文件名或官方链接"></label>
 <label>来源版本<input v-model="edition" maxlength="80" placeholder="如 2026 年修订版"></label>
 <label>校方 CSV 文件<input type="file" accept=".csv,text/csv" @change="file=($event.target as HTMLInputElement).files?.[0]??null"></label></div>
-<p>以文本保留代码前导零。状态填“启用”或“停用”；同年同码有歧义时先与校方核对。</p>
+<p>代码保留前导零。同一年度未列出的条目将保留，停用须显式填写。发布新版本不会更换已绑定批次。</p>
 <button type="button" :disabled="busy||!file||!source.trim()||!edition.trim()" @click="inspect">预览校内目录</button>
 <Transition><div v-if="preview"><h3>{{year}} 年 · 拟发布第 {{preview.revision}} 版</h3>
 <p>保留未列出的 {{preview.retained}} 项</p><ul v-if="preview.errors.length" role="alert"><li v-for="(e,i) in preview.errors" :key="i">{{e}}</li></ul>
@@ -50,5 +53,13 @@ async function publish(){
 <button v-if="preview.fingerprint" type="button" :disabled="busy" @click="publish">确认发布该版本</button></div></Transition>
 <p v-if="error" role="alert">{{error}}</p><p v-if="notice" role="status">{{notice}}</p></section></template>
 <style scoped>
-.program-import{padding:1.15rem;border:1px solid #ccd9e5;background:white;color:#142e46}.fields{display:grid;grid-template-columns:repeat(auto-fit,minmax(12rem,1fr));gap:.75rem;margin:1rem 0}.fields label{display:grid;gap:.3rem}.fields input,button{padding:.5rem;border:1px solid #b6c8da;border-radius:.3rem}button{color:#144d80;background:#eff6ff;transition:transform .15s}button:hover:not(:disabled){transform:translateY(-1px)}.scroll{max-height:20rem;overflow:auto}td,th{padding:.4rem;text-align:left}.v-enter-active,.v-leave-active{transition:opacity .15s}.v-enter-from,.v-leave-to{opacity:0}
+.program-import{color:#344960;min-width:0;overflow-wrap:anywhere}
+.program-import a{color:var(--color-primary)}
+.fields{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(22rem,100%),1fr));gap:1rem;margin:1rem 0}
+.fields label{display:grid;gap:.35rem;min-width:0}
+.fields input,button{min-width:0;max-width:100%;padding:.5rem .75rem;border:1px solid #cfd9e5;border-radius:.4rem}
+button{margin-block:1rem;color:white;background:var(--color-primary)}
+button:disabled{opacity:.55}
+[role=alert]{color:#993e21}
+.scroll{max-height:20rem;overflow:auto}td,th{padding:.4rem;text-align:left}.v-enter-active,.v-leave-active{transition:opacity .15s}.v-enter-from,.v-leave-to{opacity:0}
 </style>

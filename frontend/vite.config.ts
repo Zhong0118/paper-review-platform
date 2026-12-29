@@ -1,3 +1,4 @@
+import { readFileSync, readdirSync } from 'node:fs'
 import { fileURLToPath, URL } from 'node:url'
 
 import { defineConfig } from 'vite'
@@ -12,6 +13,21 @@ import { ElementPlusResolver } from 'unplugin-vue-components/resolvers'
 export default defineConfig({
   plugins: [
     vue(),
+    {
+      // Keep the decoder, fonts and CJK maps on the same origin as the manuscript.
+      name: 'pdf-reader-resources',
+      apply: 'build',
+      generateBundle() {
+        const root = new URL('./node_modules/pdfjs-dist/', import.meta.url)
+        this.emitFile({ type: 'asset', fileName: 'pdf-reader/LICENSE', source: readFileSync(new URL('LICENSE', root)) })
+        for (const dir of ['cmaps', 'standard_fonts', 'wasm', 'iccs']) {
+          for (const name of readdirSync(new URL(dir, root))) {
+            const path = dir + '/' + name
+            this.emitFile({type:'asset', fileName:'pdf-reader/' + path, source:readFileSync(new URL(path, root))})
+          }
+        }
+      },
+    },
     vueDevTools(),
     tailwindcss(),
     // Element Plus 按需引入：自动导入 API 与组件

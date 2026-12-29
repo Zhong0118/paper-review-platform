@@ -1,22 +1,23 @@
 <script setup lang="ts">
 import ColumnPreferences from '@/components/app/ColumnPreferences.vue'
 import { useColumnPreferences, type ColumnIdentity } from '@/composables/useColumnPreferences'
-import { computed } from 'vue'
-import type { ExpertTaskSummary } from '@/demo/types'
+import { computed, nextTick, ref, watch } from 'vue'
+import type { ExpertTaskItem } from '../task'
+import ExtensionPanel from '@/modules/dispatch/components/ExtensionPanel.vue'
 
 const props = defineProps<{
-  rows: ExpertTaskSummary[]
+  rows: ExpertTaskItem[]
   showFee?: boolean
   preferenceIdentity?: ColumnIdentity | null
+  columnTools?: HTMLElement
 }>()
 
 defineEmits<{
-  accept: [task: ExpertTaskSummary]
-  reject: [task: ExpertTaskSummary]
-  extensions: [task: ExpertTaskSummary]
+  accept: [task: ExpertTaskItem]
+  extensionChanged: [taskId: string]
 }>()
 
-const statusLabels: Record<ExpertTaskSummary['status'], string> = {
+const statusLabels: Record<ExpertTaskItem['status'], string> = {
   INVITED: '待接受',
   IN_REVIEW: '评阅中',
   SUBMITTED: '已完成',
@@ -26,7 +27,7 @@ const statusLabels: Record<ExpertTaskSummary['status'], string> = {
 }
 
 /** 列表行动作：由服务端允许动作派生（页面不自行推断）。 */
-function actionFor(task: ExpertTaskSummary): { kind: string; label: string; route: string } | null {
+function actionFor(task: ExpertTaskItem): { kind: string; label: string; route: string } | null {
   const allowed = task.allowedActions ?? []
   if (allowed.includes('ACCEPT_TASK')) {
     return { kind: 'accept', label: '接受', route: '/expert/invitation' }
@@ -35,12 +36,37 @@ function actionFor(task: ExpertTaskSummary): { kind: string; label: string; rout
     return { kind: 'continue', label: '继续评阅', route: '/expert/review' }
   }
   if (allowed.includes('VIEW_SUBMITTED')) {
-    return { kind: 'view', label: '查看', route: '/expert/review' }
+    return { kind: 'view', label: task.correctionPending ? '填写更正' : '查看', route: '/expert/review' }
   }
   return null
 }
 
 const rows = computed(() => props.rows)
+const extensionLabels = { PENDING:'延期待审', APPROVED:'延期获批', REJECTED:'延期驳回' }
+const extensionId = ref('')
+// The panel is inside v-for. Keep its row mounted through the write and history refresh.
+const extensionPanels = ref<InstanceType<typeof ExtensionPanel>[]>([])
+const extensionBusy = computed(() => extensionPanels.value.some(panel => panel.busy))
+defineExpose({ extensionBusy })
+function extensionAction(task: ExpertTaskItem) {
+  if (task.id === extensionId.value) return '收起延期'
+  if (task.status !== 'IN_REVIEW') return '延期记录'
+  if (task.extensionStatus === 'REJECTED') return '重新申请'
+  return task.extensionStatus ? '延期记录' : '申请延期'
+}
+watch(rows, items => {
+  if (!items.some(task => task.id === extensionId.value && task.dueAt)) extensionId.value = ''
+})
+async function toggleExtension(id: string, event: Event) {
+  if (extensionBusy.value) return
+  const trigger = event.currentTarget as HTMLButtonElement
+  extensionId.value = extensionId.value === id ? '' : id
+  if (!extensionId.value) return
+  await nextTick()
+  const panel = trigger.closest('article')?.querySelector<HTMLElement>('[data-extension-panel]')
+  panel?.focus({ preventScroll: true })
+  panel?.scrollIntoView?.({ block: 'nearest' })
+}
 const preferences = useColumnPreferences('expert-tasks', 1, () => [
   { id: 'status', label: '状态', required: false, defaultVisible: true },
   { id: 'id', label: '匿名任务编号', required: true, defaultVisible: true },
@@ -53,13 +79,19 @@ const preferences = useColumnPreferences('expert-tasks', 1, () => [
 ], () => props.preferenceIdentity ?? null)
 const { visibleColumns } = preferences
 const gridStyle = computed(() => props.preferenceIdentity ? {
-  gridTemplateColumns: visibleColumns.value.map(c => c.id === 'title' ? 'minmax(14rem, 1fr)' : 'minmax(9rem, 1fr)').join(' '),
-  minWidth: `${visibleColumns.value.reduce((width, c) => width + (c.id === 'title' ? 15 : 10), 2)}rem`,
+  gridTemplateColumns: visibleColumns.value.map(c => {
+    if (c.id === 'title') return 'minmax(11rem, 2fr)'
+    if (c.id === 'actions') return 'minmax(9.5rem, 1fr)'
+    return 'minmax(6.5rem, 1fr)'
+  }).join(' '),
 } : undefined)
 </script>
 
 <template>
-  <ColumnPreferences v-if="preferenceIdentity" :preferences="preferences" label="专家任务" />
+  <Teleport v-if="preferenceIdentity" :to="columnTools ?? 'body'" :disabled="!columnTools">
+    <ColumnPreferences :preferences="preferences" label="专家任务" />
+  </Teleport>
+  <slot />
   <div class="task-table" :class="{ 'task-table--without-fee': !showFee, 'task-table--configurable': !!preferenceIdentity }" data-expert-task-table>
     <TransitionGroup tag="header" name="table-columns" class="task-table__head" :style="gridStyle">
       <span v-for="column in visibleColumns" :key="column.id" :data-column-header="column.id">{{ column.label }}</span>
@@ -72,10 +104,15 @@ const gridStyle = computed(() => props.preferenceIdentity ? {
       :data-expert-task="task.id"
       :data-overdue="task.overdue ? 'true' : 'false'"
     >
-      <span v-for="column in visibleColumns" :key="column.id" :data-column-cell="column.id">
+      <span v-for="column in visibleColumns" :key="column.id" :data-column-cell="column.id" :data-label="column.label"
+        :class="{ 'skip-mobile': column.id === 'acceptBy' && task.status !== 'INVITED' ||
+          column.id === 'dueAt' && (task.status === 'INVITED' || !task.dueAt && task.status !== 'IN_REVIEW') }">
         <span v-if="column.id === 'status'" class="task-table__status">
           <mark :data-status="task.status">{{ statusLabels[task.status] }}</mark>
-          <mark v-if="task.overdue" class="task-table__overdue" data-overdue-tag>已逾期</mark>
+          <mark v-if="task.overdue" class="task-table__overdue" data-overdue-tag>{{ task.status === 'INVITED' ? '接单已逾期' : '评阅已逾期' }}</mark>
+          <mark v-if="task.status === 'IN_REVIEW' && task.extensionStatus" :data-extension="task.extensionStatus">
+            {{ extensionLabels[task.extensionStatus] }}
+          </mark>
           <mark v-if="task.correctionPending" class="task-table__correction" data-correction-tag>
             需要更正
           </mark>
@@ -83,9 +120,9 @@ const gridStyle = computed(() => props.preferenceIdentity ? {
         <code v-else-if="column.id === 'id'">{{ task.anonymousId }}</code>
         <strong v-else-if="column.id === 'title'">{{ task.anonymousTitle }}</strong>
         <span v-else-if="column.id === 'discipline'">{{ task.discipline?.name ?? '—' }}</span>
-        <time v-else-if="column.id === 'acceptBy'">{{ task.status === 'INVITED' && task.acceptBy ? task.acceptBy : '—' }}</time>
-        <time v-else-if="column.id === 'dueAt'">{{ task.status === 'INVITED' ? '—' : (task.dueAt || '—') }}</time>
-        <b v-else-if="column.id === 'fee'">¥ {{ Number(task.fee ?? 0).toFixed(2) }}</b>
+        <time v-else-if="column.id === 'acceptBy'">{{ task.status === 'INVITED' ? task.acceptBy || '未配置' : '—' }}</time>
+        <time v-else-if="column.id === 'dueAt'">{{ task.status === 'INVITED' ? '—' : task.dueAt || (task.status === 'IN_REVIEW' ? '未配置' : '—') }}</time>
+        <b v-else-if="column.id === 'fee'">{{ task.fee == null ? '—' : '¥ ' + task.fee.toFixed(2) }}</b>
         <span v-else-if="column.id === 'actions'" class="task-table__action">
           <button
             v-if="actionFor(task)?.kind === 'accept'"
@@ -95,16 +132,9 @@ const gridStyle = computed(() => props.preferenceIdentity ? {
           >
             {{ actionFor(task)?.label }}
           </button>
-          <button
-            v-else-if="actionFor(task)?.kind === 'reject'"
-            type="button"
-            data-action="reject-task"
-            @click="$emit('reject', task)"
-          >
-            {{ actionFor(task)?.label }}
-          </button>
           <RouterLink
             v-else-if="actionFor(task)"
+            :inert="extensionBusy"
             :to="{ path: actionFor(task)!.route, query: { task_id: task.id } }"
             :data-action="
               actionFor(task)!.kind === 'continue' ? 'continue-review' : 'view-submitted'
@@ -113,11 +143,20 @@ const gridStyle = computed(() => props.preferenceIdentity ? {
             {{ actionFor(task)?.label }}
           </RouterLink>
           <span v-else class="task-table__none">—</span>
-          <button v-if="!showFee && task.dueAt" type="button" @click="$emit('extensions',task)">评阅延期</button>
+          <RouterLink v-if="!showFee && task.allowedActions?.includes('REJECT_TASK')" data-action="view-invitation"
+            :to="{ path: '/expert/invitation', query: { task_id: task.id } }">查看或拒绝</RouterLink>
+          <button v-if="!showFee && task.dueAt" type="button" data-action="extensions" :disabled="extensionBusy"
+            :aria-expanded="extensionId === task.id" @click="toggleExtension(task.id, $event)">
+            {{ extensionAction(task) }}
+          </button>
         </span>
       </span>
+      <ExtensionPanel v-if="!showFee && task.dueAt && extensionId === task.id" :key="'extension-' + task.id" ref="extensionPanels"
+        class="task-extension" :task-id="task.id" :task-title="task.anonymousTitle" :due="task.dueAt"
+        :due-iso="task.dueIso" :extension-status="task.extensionStatus" :can-request="task.status === 'IN_REVIEW'"
+        @changed="$emit('extensionChanged', task.id)" />
     </TransitionGroup>
-    <p v-if="rows.length === 0" class="task-table__empty">当前分组暂无任务。</p>
+    <p v-if="rows.length === 0" class="task-table__empty" role="status"><slot name="empty">当前分组暂无任务。</slot></p>
   </div>
 </template>
 
@@ -125,6 +164,7 @@ const gridStyle = computed(() => props.preferenceIdentity ? {
 .task-table {
   overflow-x: auto;
   border: 1px solid #d8e0e6;
+  border-radius: .45rem;
   background: #fff;
 }
 
@@ -191,6 +231,11 @@ const gridStyle = computed(() => props.preferenceIdentity ? {
   color: #1b4f8a;
 }
 
+.task-table__row mark[data-extension='APPROVED'] { background:#e5f2e7; color:#2e6b3b; }
+.task-table__row mark[data-extension='REJECTED'] { background:#fdf3df; color:#8a6114; }
+.task-extension { grid-column:1/-1; min-width:0; }
+.task-extension.table-columns-leave-active { pointer-events:none; }
+
 .task-table__row mark[data-status='IN_REVIEW'] {
   background: #fdf3df;
   color: #8a6114;
@@ -220,6 +265,9 @@ const gridStyle = computed(() => props.preferenceIdentity ? {
 .task-table__action {
   display: flex;
   justify-content: flex-start;
+  align-items: center;
+  gap: .5rem;
+  flex-wrap: wrap;
 }
 
 .task-table__action button {
@@ -238,6 +286,14 @@ const gridStyle = computed(() => props.preferenceIdentity ? {
   text-decoration: none;
 }
 
+.task-table__action button[data-action='extensions'] {
+  padding:.35rem 0;
+  border:0;
+  color:var(--color-primary);
+  background:none;
+}
+.task-table__action button[aria-expanded=true] { text-decoration:underline; text-underline-offset:.25rem; }
+
 .task-table__action .task-table__none {
   color: #a8b3bc;
 }
@@ -246,11 +302,40 @@ const gridStyle = computed(() => props.preferenceIdentity ? {
   margin: 0;
   padding: 1rem;
   border-top: 1px solid #e5eaee;
-  color: #7c8993;
-  font-size: 0.72rem;
+  color: #52677f;
+  font-size: .875rem;
+  text-align:center;
 }
 
+.task-table--configurable :is(.task-table__head, .task-table__row) {
+  min-width: 0;
+  font-size: .8125rem;
+  overflow-wrap: anywhere;
+}
+.task-table--configurable .task-table__row { font-size:.88rem; color:#344960; }
+.task-table--configurable strong { color:#192d43; font-weight:600; }
+.task-table--configurable :is(mark,time) { font-size:.8rem; }
+.task-table--configurable time { color:#52677f; }
+.task-table--configurable .task-table__action { justify-content:flex-end; }
+@media (min-width:901px) {
+  .task-table--configurable [data-column-header="actions"] { text-align:right; }
+}
 @media (max-width: 900px) {
+  .task-table--configurable .skip-mobile { display:none; }
+  .task-table--configurable .task-table__head { display: none; }
+  .task-table--configurable .task-table__row { grid-template-columns: 1fr 1fr !important; }
+  .task-table--configurable [data-column-cell]::before {
+    content: attr(data-label);
+    display: block;
+    font-size: .75rem;
+    color: #586977;
+    margin-bottom: .2rem;
+  }
+  .task-table--configurable :is([data-column-cell="title"], [data-column-cell="actions"]) { grid-column: 1 / -1; }
+  .task-table--configurable [data-column-cell="actions"]::before { display:none; }
+  .task-table--configurable .task-table__action { border-top:1px solid #e5eaee; padding-top:.5rem; }
+  .task-table--configurable .task-table__action a { padding-block:.4rem; }
+
   .task-table:not(.task-table--configurable) .task-table__head {
     display: none;
   }

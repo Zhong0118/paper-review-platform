@@ -36,7 +36,7 @@ def render_publication(snapshot: dict, version: int, published_at: datetime) -> 
         story.append(Paragraph("<br/>".join(escape(part) for part in str(value).splitlines()), style))
 
     line("匿名评阅书", heading)
-    line("论文编号：" + snapshot["thesis_version_id"][:8])
+    line("论文编号：" + snapshot["thesis_id"][:8])
     line(f"发布版本：{version}")
     line("发布日期：" + published_at.astimezone(ZoneInfo("Asia/Shanghai")).date().isoformat())
     line(f"总分：{total} / 100　　结论：{conclusion}")

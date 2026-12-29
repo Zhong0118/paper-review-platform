@@ -18,8 +18,7 @@ from app.modules.files.models import FileObject
 from app.modules.user.models import User
 from tests.conftest import _test_url
 from scripts.acceptance_server import acceptance_environment
-from tests.helpers import login, auth, ready_thesis, submit_current_draft
-from tests.test_dispatch import expert_id
+from tests.helpers import assignment_payload, login, auth, ready_thesis, submit_current_draft, confirm_current_report
 from tests.test_review import VALID_DRAFT
 
 
@@ -44,13 +43,13 @@ async def material(client, reuse=False):
         res = await client.post(f'/api/v1/theses/{tid}:withdraw', headers=auth(student), json={'version': thesis['version']})
         draft = res.json()['data']
         res = await submit_current_draft(client, f'/api/v1/theses/{tid}:submit', headers=auth(student), json={'version': draft['version']})
-        res = await client.post(f'/api/v1/school-review/theses/{tid}:confirm-anonymization', headers=auth(school), json={'version': res.json()['data']['version'], 'decision': 'PASS'})
+        res = await confirm_current_report(client, f'/api/v1/school-review/theses/{tid}:confirm-anonymization', headers=auth(school), json={'version': res.json()['data']['version'], 'decision': 'PASS'})
         assert res.status_code == 200, res.text
         thesis = res.json()['data']
     assert (await client.post(f'/api/v1/school-review/theses/{tid}:confirm-dispatch', headers=auth(school), json={'version': thesis['version']})).status_code == 200
     platform = await login(client, 'platform.chen', get_settings().seed_password)
-    eid = await expert_id(client, platform, tid, 'zhou')
-    res = await client.post(f'/api/v1/platform-review/theses/{tid}:assign', headers=auth(platform), json={'expert_id': eid})
+    candidate = await assignment_payload(client, platform, tid, 'expert.zhou')
+    res = await client.post(f'/api/v1/platform-review/theses/{tid}:assign', headers=auth(platform), json=candidate)
     assert res.status_code == 200, res.text
     task = res.json()['data']['task']['id']
     expert = await login(client, 'expert.zhou', get_settings().seed_password)

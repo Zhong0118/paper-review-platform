@@ -1,10 +1,11 @@
 <script setup lang="ts">
-import { ref } from 'vue'
+import { ref, useId } from 'vue'
 
-const props = defineProps<{ modelValue: string[] }>()
+const props = defineProps<{ modelValue: string[]; error?: string }>()
 const emit = defineEmits<{ 'update:modelValue': [value: string[]] }>()
 const draft = ref('')
 const limitError = ref('')
+const hintId = useId()
 
 function commitDraft() {
   const additions = draft.value
@@ -32,7 +33,7 @@ function removeKeyword(keyword: string) {
 
 <template>
   <div class="keyword-input">
-    <label for="keyword-draft">关键词 <small>关键词用于辅助专家匹配，完全重复的词会自动合并。</small></label>
+    <label for="keyword-draft">关键词</label>
     <div class="keyword-input__box">
       <span v-for="keyword in modelValue" :key="keyword" class="keyword-tag">
         {{ keyword }}
@@ -48,29 +49,36 @@ function removeKeyword(keyword: string) {
       <input
         id="keyword-draft"
         v-model="draft"
-        placeholder="输入后按回车或分号"
+        placeholder="添加关键词"
+        :aria-describedby="limitError || error ? `${hintId}-error ${hintId}` : hintId"
+        :aria-invalid="!!(limitError || error)"
         @keydown.enter.prevent="commitDraft"
         @blur="commitDraft"
       />
     </div>
-    <small v-if="limitError" class="keyword-input__error" role="alert">{{ limitError }}</small>
+    <small v-if="limitError || error" :id="`${hintId}-error`" data-validation-error role="alert">{{ limitError || error }}</small>
+    <small :id="hintId">按回车添加，多个词用分号隔开，最多 5 个</small>
   </div>
 </template>
 
 <style scoped>
 .keyword-input {
   display: grid;
+  min-width: 0;
+  align-content: start;
   gap: 0.375rem;
 }
 
 .keyword-input > label {
   color: #4a5965;
-  font-size: 0.75rem;
+  font-size: 0.8125rem;
   font-weight: 650;
+  line-height: 1.5;
 }
 
 .keyword-input__box {
   display: flex;
+  min-width: 0;
   min-height: 2.625rem;
   flex-wrap: wrap;
   gap: 0.375rem;
@@ -81,8 +89,15 @@ function removeKeyword(keyword: string) {
   background: #fbfcfe;
 }
 
+.keyword-input__box:focus-within {
+  outline: 2px solid var(--color-primary);
+  outline-offset: 2px;
+}
+
 .keyword-tag {
   display: inline-flex;
+  max-width: 100%;
+  overflow-wrap: anywhere;
   min-height: 1.75rem;
   align-items: center;
   gap: 0.25rem;
@@ -95,6 +110,7 @@ function removeKeyword(keyword: string) {
 }
 
 .keyword-tag button {
+  flex: none;
   width: 1.25rem;
   height: 1.25rem;
   padding: 0;
@@ -110,7 +126,7 @@ function removeKeyword(keyword: string) {
 }
 
 .keyword-input input {
-  min-width: 10rem;
+  min-width: min(7rem, 100%);
   min-height: 1.875rem;
   flex: 1;
   padding: 0 0.375rem;
@@ -120,11 +136,16 @@ function removeKeyword(keyword: string) {
 }
 
 .keyword-input small {
-  color: #7a8791;
-  font-size: 0.6875rem;
+  color: var(--color-text-secondary);
+  font-size: 0.8125rem;
+  line-height: 1.5;
 }
 
-.keyword-input__error {
-  color: #a3342f !important;
+.keyword-input [data-validation-error] {
+  color: var(--color-danger);
+}
+
+.keyword-input__box:has([aria-invalid="true"]) {
+  border-color: var(--color-danger);
 }
 </style>

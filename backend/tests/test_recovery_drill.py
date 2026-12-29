@@ -93,7 +93,11 @@ async def test_published_backup_is_readable_and_tampering_is_rejected_before_del
         with TemporaryDirectory(prefix="paper-review-bundle-test-") as directory:
             archive_dir = Path(directory)
             manifest = backup_owned_resources(owned, archive_dir)
-            assert manifest["revision"] == "0034_public_revision_advice"
+            assert manifest["revision"] == "0044_pdf_match_terms"
+            assert manifest["tables"]["tenant_user_memberships"]["grants"][owned.business_role]["organization_id_update"]
+            for table, column in [('workflow_events', 'actor_id'), ('review_correction_requests', 'requested_by')]:
+                assert manifest['tables'][table]['grants'][owned.business_role][column + '_select'] is False
+            assert manifest['tables']['review_check_receipts']['count'] == 1
             assert len(manifest["tables"]["review_result_versions"]["content_sha256"]) == 64
             assert manifest["tables"]["result_publications"]["count"] == 1
             assert runtime.thesis_id in manifest["references"]["thesis_ids"]
@@ -116,6 +120,8 @@ async def test_published_backup_is_readable_and_tampering_is_rejected_before_del
 @pytest.mark.asyncio
 async def test_restored_published_bundle_retains_rows_rules_and_files():
     """Same-name restore must reproduce the published snapshot and file bytes."""
+    from httpx import ASGITransport, AsyncClient
+    from tests.helpers import login, auth
     from scripts.acceptance_server import acceptance_environment
     from scripts.recovery_drill import OwnedResources, backup_owned_resources, restore_owned_resources
 
@@ -127,6 +133,12 @@ async def test_restored_published_bundle_retains_rows_rules_and_files():
 
     async with acceptance_environment("published", cleanup_guard=guard, strict_cleanup=True) as runtime:
         owned = OwnedResources.capture(runtime)
+        rules = '/api/v1/platform-review/dispatch-rules'
+        async with AsyncClient(transport=ASGITransport(app=runtime.app), base_url='http://test') as client:
+            actor = await login(client, 'platform.chen', runtime.seed_password)
+            saved = await client.put(rules, headers=auth(actor), json={
+                'discipline_code': '0812', 'expected_version': 0, 'wait_minutes': 10, 'require_match': True})
+            assert saved.status_code == 200, saved.text
         with TemporaryDirectory(prefix="paper-review-bundle-test-") as directory:
             archive_dir = Path(directory)
             manifest = backup_owned_resources(owned, archive_dir)
@@ -135,9 +147,10 @@ async def test_restored_published_bundle_retains_rows_rules_and_files():
             restore_owned_resources(owned, manifest, archive_dir)
             assert owned.schema_oid != manifest["schema_oid"]
             # Restore must retain the date predicate's EXECUTE grant and owner-only RLS path.
-            from httpx import ASGITransport, AsyncClient
-            from tests.helpers import login, auth
             async with AsyncClient(transport=ASGITransport(app=runtime.app),base_url='http://test') as client:
+                actor = await login(client, 'platform.chen', runtime.seed_password)
+                restored = await client.get(rules, headers=auth(actor))
+                assert saved.json()['data'] in restored.json()['data']
                 expert=await login(client,'expert.zhou',runtime.seed_password)
                 tasks=await client.get('/api/v1/expert/tasks?time_scope=past_year',headers=auth(expert))
                 assert tasks.status_code==200,tasks.text

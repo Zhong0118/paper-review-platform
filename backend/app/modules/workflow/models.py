@@ -19,7 +19,7 @@ class WorkflowEvent(BaseModel):
     from_stage: Mapped[str | None] = mapped_column(String(32), nullable=True)
     to_stage: Mapped[str] = mapped_column(String(32), nullable=False)
     action: Mapped[str] = mapped_column(String(64), nullable=False)
-    actor_id: Mapped[UUID | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+    actor_id: Mapped[UUID | None] = mapped_column(ForeignKey("users.id"), nullable=True, deferred=True)
     reason: Mapped[str | None] = mapped_column(Text, nullable=True)
     request_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
     payload: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict)

@@ -1,5 +1,6 @@
 """Public API contracts against independent requests with real, restricted DB logins."""
 from asyncio import gather
+from datetime import datetime
 from httpx import AsyncClient, ASGITransport
 from scripts.acceptance_server import acceptance_environment
 from tests.helpers import login, auth, create_draft, attach_files
@@ -21,6 +22,10 @@ async def test_conditional_draft_edits_and_submit():
         assert sorted([a.status_code,b.status_code]) == [200,409]
         winner,loser = (a,b) if a.is_success else (b,a)
         after = (await c.get(url,headers=headers)).json()["data"]
+        assert datetime.fromisoformat(after["updated_at"]) > datetime.fromisoformat(draft["updated_at"])
+        assert after["updated_at"] == winner.json()["data"]["updated_at"]
+        listed = (await c.get("/api/v1/theses", headers=headers)).json()["data"]
+        assert listed[0]["updated_at"] == after["updated_at"]
         assert after["current_version"]["title"] == winner.json()["data"]["current_version"]["title"]
         assert loser.json()["code"] == "VERSION_CONFLICT"
         assert rev(after) != rev(draft) and after["version"] == draft["version"]

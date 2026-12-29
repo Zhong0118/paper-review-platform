@@ -1,16 +1,23 @@
 <script setup lang="ts">
-import { computed, nextTick, ref, watch, onBeforeUnmount } from 'vue'
+import { computed, defineAsyncComponent, nextTick, ref, watch, onBeforeUnmount } from 'vue'
 import { onBeforeRouteLeave, onBeforeRouteUpdate, useRoute, useRouter } from 'vue-router'
 
 import BlindRail from '@/components/app/BlindRail.vue'
 import PageHeader from '@/components/app/PageHeader.vue'
 import { useScenarioService } from '@/demo/serviceProvider'
 import { createThesis, getThesis, patchThesis, submitThesis, type ThesisDetail } from '@/api/theses'
+import { beijingTime } from '@/api/taskTiming'
 import PdfTransformDialog from '@/components/app/PdfTransformDialog.vue'
+import RedactionPreview from '../components/RedactionPreview.vue'
+import type { RedactionSelection } from '@/api/pdfTransforms'
 import SensitiveFindingPanel from '@/components/app/SensitiveFindingPanel.vue'
+import MaterialCheckHistory from '../components/MaterialCheckHistory.vue'
 import { checkSensitiveThesis } from '@/api/sensitiveChecks'
 import { uploadThesisFile } from '@/api/files'
-import { toStudentThesisDetail } from '@/api/adapters'
+import { draftFeedback, eligibilitySummary, studentFilesFrom, toStudentThesisDetail, type WorkspaceEligibility } from '@/api/adapters'
+import { fetchEligibility } from '@/api/auth'
+import { apiStatus, isConflict } from '@/api/errors'
+import { useReadingAccess } from '@/composables/useReadingAccess'
 import type { StudentDraftInput, StudentThesisDetail, ThesisFileMeta } from '@/demo/types'
 import PortalLayout from '@/layouts/PortalLayout.vue'
 import { portalMenus } from '@/router/menus'
@@ -19,24 +26,38 @@ import { useAuthStore } from '@/stores/auth'
 import StudentIdentityPanel, {
   type StudentIdentityView,
 } from '../components/StudentIdentityPanel.vue'
-import StudentDemoScenarioController from '../components/StudentDemoScenarioController.vue'
 import { studentPrograms,type ProgramOptions } from '@/api/schoolPrograms'
 import { getMyDisciplines, type CatalogOption } from '@/api/catalogs'
 import DisciplineSelector from '../components/DisciplineSelector.vue'
-import ThesisMaterialEditor from '../components/ThesisMaterialEditor.vue'
-
-type ValidationField = 'title' | 'abstract' | 'discipline' | 'keywords' | 'original' | 'anonymous'
+import ThesisMaterialEditor, { type ValidationField } from '../components/ThesisMaterialEditor.vue'
 
 const route = useRoute()
 const router = useRouter()
 const authStore = useAuthStore()
 const demoEnabled = import.meta.env.VITE_DEMO_MODE === 'true'
+const StudentDemoScenarioController = demoEnabled
+  ? defineAsyncComponent(() => import('../components/StudentDemoScenarioController.vue'))
+  : null
 const service = demoEnabled ? useScenarioService() : null
 const pendingUploads = ref<Partial<Record<'SCHOOL_ARCHIVE' | 'EXPERT_REVIEW', File>>>({})
 const liveVersion = ref(1)
 const realDetail = ref<ThesisDetail | null>(null)
+const revisionNote = computed(() => realDetail.value ? draftFeedback(realDetail.value) : '')
+const returnedBySchool = computed(() =>
+  realDetail.value?.recent_events.filter(event => event.to_stage === 'DRAFT').at(-1)?.action === 'reject_anonymization')
+async function recheckReturned() {
+  const id = thesisId.value
+  await checkDraft()
+  await nextTick()
+  if (id === thesisId.value && !checkError.value && !paused.value && !concealed.value) {
+    document.querySelector<HTMLButtonElement>('[data-run-sensitive]')?.focus()
+    document.querySelector('[data-sensitive-report]')?.scrollIntoView?.({ block: 'start' })
+  }
+}
 const checking = ref(false)
 const transformOpen = ref(false)
+const redaction = ref<{ reportId: string; fileId: string; items: RedactionSelection[] }>()
+const replaced = ref('')
 const preparingTransform = ref(false)
 const checkError = ref('')
 let checkGeneration = 0
@@ -71,12 +92,21 @@ function selectedProgram(){
 }
 const createTitle = ref('')
 const createKeywordText = ref('')
+const createBatch = ref<WorkspaceEligibility>()
+const staleBatch = ref('')
 const createError = ref('')
 const existingId = ref('')
 const createKeywords = computed(()=>[...new Set(createKeywordText.value.split(/[,，;；、\n]/).map(x=>x.trim()).filter(Boolean))])
 const newDiscipline = ref<{code:string;name:string}>()
+const cannotStart = computed(() => createBatch.value && (
+  !createBatch.value.eligible || !createBatch.value.batchId || !!createBatch.value.activeThesisId
+))
 const dirty = ref(false)
+const hasPendingFiles = computed(() => !!(pendingUploads.value.SCHOOL_ARCHIVE || pendingUploads.value.EXPERT_REVIEW))
+const hasUnsavedChanges = computed(() => dirty.value || hasPendingFiles.value)
 const saving = ref(false)
+const canCreate = computed(() => !!createBatch.value && !cannotStart.value && !existingId.value &&
+  !!newDiscipline.value && !!createTitle.value.trim() && createKeywords.value.length > 0 && createKeywords.value.length <= 5 && !saving.value)
 const saveFailed = ref(false)
 const contentRevision = ref('')
 const saveConflict = ref(false)
@@ -91,6 +121,8 @@ async function compareServerCopy() {
 const lastSavedAt = ref('')
 const formRevision = ref(0)
 const validationError = ref('')
+const fieldError = ref<{field: ValidationField; message: string}>()
+const rejectedFile = ref<{field: 'original' | 'anonymous'; message: string}>()
 const submitError = ref('')
 let submitAttempt: {snapshot:string; key:string}|undefined
 const showConfirmation = ref(false)
@@ -104,6 +136,20 @@ const form = ref<StudentDraftInput>({
   keywords: [],
   files: [],
 })
+const filePurposes = [['SCHOOL_ARCHIVE','original'], ['EXPERT_REVIEW','anonymous']] as const
+const clearedMaterials = computed(() => realDetail.value
+  ? studentFilesFrom(realDetail.value).filter(saved => !form.value.files.some(file => file.purpose === saved.purpose))
+  : [])
+
+function selectedFilesMatch(detail: ThesisDetail) {
+  return filePurposes.every(([local, purpose]) => {
+    const selected = form.value.files.find(file => file.purpose === local)
+    if (!selected || pendingUploads.value[local]) return true
+    const bound = detail.current_version?.files.find(file => file.purpose === purpose)
+    return bound?.file_id === selected.id && bound.filename === selected.name
+  })
+}
+
 const identity = ref<StudentIdentityView>({
   school: '海岳大学',
   college: '计算机学院',
@@ -133,10 +179,20 @@ async function loadDraft() {
         ? await service.createStudentDraft()
         : await service.getStudentThesis(requestedId)
     } else {
+      if (requestedId === 'new') {
+        const batch = eligibilitySummary(await fetchEligibility())
+        if (gen !== checkGeneration) return
+        createBatch.value = batch
+        staleBatch.value = ''
+        createError.value = ''
+        existingId.value = batch.activeThesisId ?? ''
+        thesisId.value = ''
+        if (cannotStart.value) return
+      }
       const [official,local] = await Promise.all([getMyDisciplines(),studentPrograms(requestedId==='new'?undefined:requestedId)])
       if (gen!==checkGeneration) return
       disciplineOptions.value=official;programs.value=local;localCode.value='';newDiscipline.value=undefined
-      if (requestedId === 'new') { thesisId.value = ''; return }
+      if (requestedId === 'new') return
       liveDetail = await getThesis(requestedId)
       if (gen!==checkGeneration) return
       contentRevision.value=liveDetail.current_version?.content_revision ?? ''
@@ -144,7 +200,7 @@ async function loadDraft() {
       localCode.value=liveDetail.current_version?.school_program?.code ?? ''
       thesis = toStudentThesisDetail(liveDetail)
     }
-    liveVersion.value = Number((thesis as { version?: number }).version ?? 1)
+    liveVersion.value = thesis.version ?? 1
     thesisId.value = thesis.id
     anonymousId.value = thesis.anonymousId
     form.value = {
@@ -184,35 +240,51 @@ async function loadDraft() {
 }
 
 async function startDraft() {
-  if (!newDiscipline.value || !createTitle.value.trim() || !createKeywords.value.length || createKeywords.value.length>5 || saving.value) return
-  saving.value=true; createError.value=''; existingId.value=''
+  if (!canCreate.value || !newDiscipline.value || !createBatch.value) return
+  saving.value=true; createError.value=''
   const generation=checkGeneration
   try {
-    const draft=await createThesis({title:createTitle.value.trim(),abstract:'',keywords:createKeywords.value,
+    const draft=await createThesis({expected_batch_id:createBatch.value.batchId,title:createTitle.value.trim(),abstract:'',keywords:createKeywords.value,
       ...selectedProgram(),discipline_code:newDiscipline.value.code,discipline_name:newDiscipline.value.name})
     if (generation!==checkGeneration) return
+    dirty.value = false
     await router.replace({query:{...route.query,thesisId:draft.id}})
   } catch (error) {
     if (generation!==checkGeneration) return
     const body=(error as {response?:{data?:{code?:string;message?:string;data?:{id?:string}}}})?.response?.data
-    if (body?.code==='VERSION_CONFLICT' && body.data?.id) {
-      existingId.value=body.data.id; createError.value='本批次已有有效论文，可打开已有记录。'
-    } else createError.value=body?.message ?? (error instanceof Error ? error.message : '创建草稿失败，请重试。')
-  } finally { saving.value=false }
+    if (body?.code === 'VERSION_CONFLICT' && body.data?.id) {
+      existingId.value = body.data.id
+      createError.value = '本批次已有有效论文。'
+    } else {
+      createError.value = body?.message ?? (error instanceof Error ? error.message : '创建草稿失败，请重试。')
+      if (body?.code === 'VERSION_CONFLICT' || body?.code === 'ACCESS_DENIED') {
+        staleBatch.value = createBatch.value.batchName
+        createBatch.value = undefined
+      }
+    }
+  } finally { if (generation === checkGeneration) saving.value=false }
 }
 
-function updateForm(value: StudentDraftInput) {
+function updateForm(value: StudentDraftInput, field?: keyof StudentDraftInput) {
+  replaced.value = ''
+  if (field === 'files' && rejectedFile.value) {
+    const purpose = rejectedFile.value.field === 'original' ? 'SCHOOL_ARCHIVE' : 'EXPERT_REVIEW'
+    const previous = form.value.files.find(f => f.purpose === purpose)
+    if (!value.files.some(f => f.id === previous?.id)) rejectedFile.value = undefined
+  }
   form.value = value
   for (const purpose of ['SCHOOL_ARCHIVE', 'EXPERT_REVIEW'] as const) {
     if (!value.files.some(file => file.purpose === purpose)) delete pendingUploads.value[purpose]
   }
   formRevision.value += 1
-  dirty.value = true
+  // 真实模式单独跟踪待上传文件。恢复选用已上传的文件无需再保存论文信息。
+  if (demoEnabled || field !== 'files') dirty.value = true
   saveFailed.value = false
   validationError.value = ''
 }
 
 function onNativeFile(payload: { purpose: ThesisFileMeta['purpose']; file: File }) {
+  if (demoEnabled) return
   if (payload.purpose === 'SCHOOL_ARCHIVE' || payload.purpose === 'EXPERT_REVIEW') {
     pendingUploads.value[payload.purpose] = payload.file
   }
@@ -228,9 +300,14 @@ function draftSnapshot(): StudentDraftInput {
   }
 }
 
-async function persistDraft(snapshot: StudentDraftInput, revision: number) {
+async function persistDraft(revision: number, mode: 'all' | 'check' = 'all') {
   if (saving.value || !thesisId.value) return false
+  if (rejectedFile.value && (mode === 'all' || rejectedFile.value.field === 'anonymous')) {
+    await focusIssue(rejectedFile.value.field, rejectedFile.value.message)
+    return false
+  }
   const gen=checkGeneration
+  const snapshot = draftSnapshot()
   saving.value = true
   saveFailed.value = false
   try {
@@ -246,19 +323,51 @@ async function persistDraft(snapshot: StudentDraftInput, revision: number) {
             keywords: snapshot.keywords,
           })
     if (gen!==checkGeneration) return false
-    if (!demoEnabled) contentRevision.value=(saved as ThesisDetail).current_version?.content_revision ?? ''
+    if (!demoEnabled) {
+      // 元数据已独立提交。即使后续上传失败，重试也须与这次保存的专业比较。
+      realDetail.value = saved as ThesisDetail
+      contentRevision.value = realDetail.value.current_version?.content_revision ?? ''
+      let uploaded = false
+      for (const [local, purpose] of filePurposes) {
+        if (revision !== formRevision.value) return false
+        if (mode === 'check' && purpose === 'original') continue
+        const file = pendingUploads.value[local]
+        if (!file) continue
+        if (!authStore.accessToken) throw new Error('会话已失效，请重新登录')
+        const fileId = await uploadBoundFile(purpose, file)
+        if (pendingUploads.value[local] === file) {
+          const selected = form.value.files.find(item => item.purpose === local)
+          if (selected) selected.id = fileId
+          delete pendingUploads.value[local]
+        }
+        if (revision !== formRevision.value) return false
+        uploaded = true
+      }
+      if (uploaded || mode === 'check') {
+        const detail = await getThesis(thesisId.value)
+        if (gen !== checkGeneration || revision !== formRevision.value) return false
+        if ((detail.current_version?.content_revision ?? '') !== contentRevision.value) {
+          saveConflict.value = true
+          return false
+        }
+        realDetail.value = detail
+      }
+      if (!selectedFilesMatch(realDetail.value)) {
+        saveConflict.value = true
+        return false
+      }
+    }
     saveConflict.value=false; serverCopy.value=null
-    if (!demoEnabled && formRevision.value === revision) realDetail.value = saved as ThesisDetail
-    if (!demoEnabled) liveVersion.value = (saved as { version?: number }).version ?? liveVersion.value
+    if (!demoEnabled) liveVersion.value = realDetail.value?.version ?? liveVersion.value
     if (formRevision.value === revision) dirty.value = false
     lastSavedAt.value =
       demoEnabled && saved && 'updatedAt' in saved
         ? String(saved.updatedAt)
-        : new Date().toISOString()
+        : beijingTime(realDetail.value?.updated_at ?? new Date().toISOString()) + ' 北京时间'
     return true
   } catch(error) {
     if(gen!==checkGeneration) return false
-    saveConflict.value=(error as {response?:{status?:number}})?.response?.status===409
+    saveConflict.value = isConflict(error)
     saveFailed.value = true
     return false
   } finally {
@@ -266,36 +375,48 @@ async function persistDraft(snapshot: StudentDraftInput, revision: number) {
   }
 }
 
-async function uploadBoundFile(purpose:'original'|'anonymous', file: File) {
-  const gen=checkGeneration
-  const result=await uploadThesisFile({thesisId:thesisId.value,purpose,file,token:authStore.accessToken!,revision:contentRevision.value})
-  if (gen!==checkGeneration || !result?.content_revision) throw new Error('材料版本已变化，请核对后重试')
-  contentRevision.value=result.content_revision
+async function uploadBoundFile(purpose: 'original' | 'anonymous', file: File) {
+  const gen = checkGeneration
+  const result = await uploadThesisFile({ thesisId: thesisId.value, purpose, file, revision: contentRevision.value })
+    .catch(async error => {
+      const local = purpose === 'original' ? 'SCHOOL_ARCHIVE' : 'EXPERT_REVIEW'
+      const status = apiStatus(error)
+      if (gen === checkGeneration && pendingUploads.value[local] === file && (status === 413 || status === 422)) {
+        const message = status === 413
+          ? '文件超过上传大小限制，请选择较小的 PDF。'
+          : '文件校验失败，请选择完整、未加密的 PDF。'
+        rejectedFile.value = { field: purpose, message }
+        if (!showConfirmation.value) await focusIssue(purpose, message)
+      }
+      throw error
+    })
+  const detail = realDetail.value
+  const version = detail?.current_version
+  if (gen !== checkGeneration || !detail || !version || !result?.file_id || !result.content_revision) {
+    throw new Error('材料版本已变化，请核对后重试')
+  }
+  // 每份上传独立生效，下一份失败时仍须能恢复刚绑定的文件。
+  const files = version.files.filter(item => item.purpose !== purpose)
+  files.push({ purpose, file_id: result.file_id, filename: file.name })
+  realDetail.value = { ...detail, current_version: { ...version, content_revision: result.content_revision, files } }
+  contentRevision.value = result.content_revision
+  return result.file_id
 }
 
 async function checkDraft() {
-  if (checking.value || saving.value || submitting.value || !thesisId.value) return
+  if (checking.value || saving.value || submitting.value || preparingTransform.value || !thesisId.value) return
   if (!form.value.files.some(file => file.purpose === 'EXPERT_REVIEW')) {
-    checkError.value = '请先选择匿名 PDF 材料'; return
+    checkError.value = ''
+    return focusIssue('anonymous', '请先选择匿名 PDF 材料')
   }
   const request = ++checkGeneration
   const revision = formRevision.value
-  checking.value = true; checkError.value = ''
+  checking.value = true; checkError.value = ''; replaced.value = ''
   try {
-    if (!await persistDraft(draftSnapshot(), revision)) return
+    if (!await persistDraft(revision, 'check')) return
     if (request !== checkGeneration || revision !== formRevision.value) return
-    const raw = pendingUploads.value.EXPERT_REVIEW
-    if (raw && authStore.accessToken) {
-      await uploadBoundFile('anonymous',raw)
-      if (request !== checkGeneration) return
-      if (pendingUploads.value.EXPERT_REVIEW === raw) delete pendingUploads.value.EXPERT_REVIEW
-    }
-    const detail = await getThesis(thesisId.value)
-    if (request !== checkGeneration || revision !== formRevision.value) return
-    if ((detail.current_version?.content_revision ?? '')!==contentRevision.value) {
-      saveConflict.value=true; checkError.value='材料或论文内容已变更，请核对服务器版本。'; return
-    }
-    realDetail.value = detail
+    const detail = realDetail.value
+    if (!detail) return
     const anonymous = detail.current_version?.files.find(f=>f.purpose === 'anonymous')
     if (!anonymous) { checkError.value = '请先选择匿名 PDF 材料'; return }
     const report = await checkSensitiveThesis(detail.id,{expected_version:detail.version,file_id:anonymous.file_id})
@@ -306,7 +427,10 @@ async function checkDraft() {
 }
 function clearEditor() {
   submitAttempt=undefined; checkGeneration++; dirty.value=false; pendingUploads.value={}; formRevision.value++
+  fieldError.value=undefined; rejectedFile.value=undefined; validationError.value=''
+  checkError.value=''; transformOpen.value=false; redaction.value=undefined; replaced.value=''
   thesisId.value=''; realDetail.value=null; serverCopy.value=null; contentRevision.value=''; saveConflict.value=false
+  createBatch.value=undefined; newDiscipline.value=undefined; staleBatch.value=''
   form.value={title:'',abstract:'',keywords:[],discipline:{code:'',name:''},files:[]}
   createTitle.value=''; createKeywordText.value=''; createError.value=''; existingId.value=''; lastSavedAt.value='';saveFailed.value=false
   saving.value=false; submitting.value=false; showConfirmation.value=false; checking.value=false
@@ -315,12 +439,70 @@ watch(()=>route.query.thesisId, (id,old)=>{
   if(demoEnabled || id===old || route.path!=='/student/thesis/edit') return
   clearEditor(); void loadDraft()
 })
-onBeforeRouteUpdate((to,from)=> from.query.thesisId===to.query.thesisId || !dirty.value || window.confirm('当前修改尚未保存，确认离开吗？'))
+function confirmLeave() {
+  return !hasUnsavedChanges.value || window.confirm('当前修改尚未保存，确认离开吗？')
+}
+function warnBeforeUnload(event: BeforeUnloadEvent) {
+  event.preventDefault()
+  event.returnValue = true
+}
+watch(hasUnsavedChanges, (unsaved, _, onCleanup) => {
+  if (!unsaved) return
+  window.addEventListener('beforeunload', warnBeforeUnload)
+  onCleanup(() => window.removeEventListener('beforeunload', warnBeforeUnload))
+})
+onBeforeRouteUpdate((to,from)=> from.query.thesisId===to.query.thesisId || confirmLeave())
 watch(() => [authStore.user?.id,authStore.user?.tenantId,authStore.user?.role], () => {
-  clearEditor(); checkError.value='';transformOpen.value=false; loading.value=true
+  clearEditor(); loading.value=true
   if(authStore.user && !demoEnabled) void loadDraft()
 })
 onBeforeUnmount(()=>{checkGeneration++})
+
+function materialsUnavailable() {
+  if (hasUnsavedChanges.value) {
+    // 单独检测匿名稿时，原稿可能还在等待上传。
+    saveConflict.value = true
+    serverCopy.value = null
+    return
+  }
+  const id = thesisId.value
+  clearEditor()
+  thesisId.value = id
+  loadError.value = '草稿已变化或无法访问，已关闭材料预览。请重新加载后核对。'
+}
+
+// 转换弹窗和检测报告共用一次草稿复核，不用后台响应回填正在编辑的表单。
+const reportInvalidated = computed(() => dirty.value || saveConflict.value || !!pendingUploads.value.EXPERT_REVIEW ||
+  !form.value.files.some(file => file.purpose === 'EXPERT_REVIEW'))
+const { paused, concealed, retry } = useReadingAccess(
+  () => {
+    const detail = realDetail.value
+    if (detail?.stage !== 'DRAFT' || loading.value || saving.value || checking.value ||
+        submitting.value || refreshingChecklist.value) return null
+    return transformOpen.value || (!reportInvalidated.value && detail.anonymization.source_metadata && !detail.anonymization.stale)
+      ? detail : null
+  },
+  async (detail, signal, readingCheck) => {
+    const fresh = await getThesis(detail.id, { signal, readingCheck })
+    if (fresh.id !== detail.id || fresh.stage !== 'DRAFT' || fresh.version !== detail.version ||
+        !fresh.current_version?.is_editable || fresh.current_version.id !== detail.current_version?.id ||
+        fresh.current_version.content_revision !== detail.current_version?.content_revision) return false
+    if (transformOpen.value) return true
+    if (redaction.value && fresh.anonymization.report_id !== redaction.value.reportId) return false
+    const source = detail.anonymization.source_metadata
+    const next = fresh.anonymization.source_metadata
+    return !!source && !!next && !fresh.anonymization.stale && next.file_id === source.file_id &&
+      next.terms_version === source.terms_version && next.detector_version === source.detector_version &&
+      next.input_sha256 === source.input_sha256
+  },
+  materialsUnavailable,
+)
+
+function closeTransform(reason?: 'unavailable' | 'cancelFailed') {
+  transformOpen.value = false
+  if (reason === 'unavailable') materialsUnavailable()
+  else if (reason === 'cancelFailed') checkError.value = '已关闭预览，未能确认服务器取消结果。请重新打开论文核对材料。'
+}
 
 async function openTransform() {
   if (saving.value || submitting.value || checking.value || preparingTransform.value) return
@@ -328,24 +510,73 @@ async function openTransform() {
   const revision = formRevision.value
   const identity = authStore.user?.id
   try {
-    if (!await persistDraft(draftSnapshot(), revision)) return
-    for (const [local, purpose] of [['SCHOOL_ARCHIVE','original'],['EXPERT_REVIEW','anonymous']] as const) {
-      const file = pendingUploads.value[local]
-      if (file && authStore.accessToken) {
-        await uploadBoundFile(purpose,file)
-        if (pendingUploads.value[local] === file) delete pendingUploads.value[local]
-      }
-    }
+    if (!await persistDraft(revision)) return
     if (revision !== formRevision.value || identity !== authStore.user?.id) return
-    await loadDraft()
     if (!loadError.value && realDetail.value?.stage === 'DRAFT') transformOpen.value = true
   } catch(e) { checkError.value = e instanceof Error ? e.message : 'PDF 材料准备失败' }
   finally { preparingTransform.value = false }
 }
 async function appliedTransform() { transformOpen.value = false; await loadDraft() }
 
+const canReplace = computed(() => !!realDetail.value?.anonymization.report_id && !hasUnsavedChanges.value &&
+  !reportInvalidated.value && !clearedMaterials.value.length && !rejectedFile.value)
+function previewReplacement(indexes: number[]) {
+  const report = realDetail.value?.anonymization
+  if (!canReplace.value || !report?.report_id || !report.source_metadata || report.stale || !indexes.length) return
+  const items = indexes.map(index => {
+    const finding = report.findings[index]!
+    return { index, page: finding.page_number!, term: finding.matched_text }
+  })
+  checkError.value = ''
+  redaction.value = { reportId: report.report_id, fileId: report.source_metadata.file_id, items }
+}
+
+function closeReplacement(reason?: 'unavailable' | 'cancelFailed') {
+  redaction.value = undefined
+  closeTransform(reason)
+  if (!reason) nextTick(() => document.querySelector<HTMLElement>('[data-redact-preview]')?.scrollIntoView?.({ block:'nearest' }))
+}
+
+async function recheckReplacement(fileId: string) {
+  redaction.value = undefined
+  const reload = loadDraft()
+  const request = checkGeneration
+  await reload
+  if (request !== checkGeneration) return
+  if (loadError.value) {
+    loadError.value = '匿名版已替换，草稿未能重新加载。请重新加载后检测匿名版。'
+    return
+  }
+  const detail = realDetail.value
+  if (!detail || detail.stage !== 'DRAFT' ||
+      !detail.current_version?.files.some(f => f.purpose === 'anonymous' && f.file_id === fileId)) {
+    checkError.value = '当前稿件已变化，请核对材料后重新检测。'
+    return
+  }
+  const revision = formRevision.value
+  checking.value = true
+  replaced.value = '已替换匿名版，正在复检…'
+  try {
+    const report = await checkSensitiveThesis(detail.id, { expected_version:detail.version, file_id:fileId })
+    if (request !== checkGeneration || revision !== formRevision.value) return
+    realDetail.value = { ...detail, anonymization:report }
+    replaced.value = '匿名版已替换并复检'
+  } catch {
+    if (request !== checkGeneration) return
+    replaced.value = ''
+    checkError.value = '匿名版已替换，未能确认复检结果。请点击「保存并检测匿名版」重试。'
+  } finally {
+    if (request === checkGeneration) {
+      checking.value = false
+      await nextTick()
+      document.querySelector<HTMLElement>('[data-sensitive-report]')?.scrollIntoView?.({block:'center'})
+    }
+  }
+}
+
 async function saveDraft() {
-  await persistDraft(draftSnapshot(), formRevision.value)
+  if (checking.value || submitting.value || preparingTransform.value || refreshingChecklist.value) return
+  await persistDraft(formRevision.value)
 }
 
 const issues = computed(() => {
@@ -361,14 +592,28 @@ const issues = computed(() => {
   if (localCode.value && !programs.value.items.some(p=>p.code===localCode.value))
     add('discipline','校内专业当前不可选择，请重选或联系学校审核员。')
   if (!form.value.keywords.length) add('keywords', '请至少填写 1 个关键词。')
+  if (rejectedFile.value) items.push(rejectedFile.value)
   if (!form.value.files.some(f => f.purpose === 'SCHOOL_ARCHIVE' && f.validationStatus === 'VALID'))
-    add('original', '请上传原始版论文。')
+    add('original', clearedMaterials.value.some(f => f.purpose === 'SCHOOL_ARCHIVE') ? '请恢复使用或替换原始版论文。' : '请上传原始版论文。')
   if (!form.value.files.some(f => f.purpose === 'EXPERT_REVIEW' && ['VALID','REVIEW_REQUIRED'].includes(f.validationStatus)))
-    add('anonymous', '请上传匿名版论文。')
+    add('anonymous', clearedMaterials.value.some(f => f.purpose === 'EXPERT_REVIEW') ? '请恢复使用或替换匿名版论文。' : '请上传匿名版论文。')
   return items
 })
 
+watch(issues, items => {
+  const field = fieldError.value?.field
+  if (field && !items.some(issue => issue.field === field)) fieldError.value = undefined
+})
+
+async function focusIssue(field: ValidationField, message: string) {
+  fieldError.value = { field, message }
+  await nextTick()
+  editor.value?.focusField(field)
+}
+
 async function openSubmitConfirmation() {
+  fieldError.value = undefined
+  validationError.value = ''
   if (!demoEnabled) {
     if (refreshingChecklist.value || saving.value || checking.value || submitting.value) return
     const id = thesisId.value, generation = checkGeneration
@@ -380,6 +625,10 @@ async function openSubmitConfirmation() {
           detail.current_version?.id !== realDetail.value?.current_version?.id || (detail.current_version?.content_revision ?? '') !== contentRevision.value) {
         validationError.value = '论文状态或版本已变化，请刷新页面后核对。'; return
       }
+      if (!selectedFilesMatch(detail)) {
+        validationError.value = '已上传的材料与当前选择不一致，请刷新页面后重新核对。'
+        return
+      }
       realDetail.value = detail
       disciplineOptions.value = options
       programs.value=local
@@ -389,12 +638,10 @@ async function openSubmitConfirmation() {
   }
   const failure = issues.value[0]
   if (failure) {
+    if (failure.field) return focusIssue(failure.field, failure.message)
     validationError.value = failure.message
-    await nextTick()
-    if (failure.field) editor.value?.focusField(failure.field)
     return
   }
-  validationError.value = ''
   showConfirmation.value = true
   await nextTick()
   cancelConfirmation.value?.focus()
@@ -438,24 +685,17 @@ async function confirmSubmit() {
   submitting.value = true
   submitError.value = ''
   try {
-    if (dirty.value) {
+    if (hasUnsavedChanges.value) {
       const revision = formRevision.value
-      const saved = await persistDraft(draftSnapshot(), revision)
+      const saved = await persistDraft(revision)
+      if (generation !== checkGeneration) return
       if (!saved) {
-        submitError.value = '提交前保存失败，请重试。'
+        submitError.value = rejectedFile.value?.message ?? '提交前保存失败，请重试。'
         return
       }
       if (formRevision.value !== revision) {
         submitError.value = '材料已发生新的修改，请重新确认提交。'
         return
-      }
-    }
-    if (!demoEnabled && authStore.accessToken) {
-      for (const [purpose, raw] of Object.entries(pendingUploads.value)) {
-        if (!raw) continue
-        await uploadBoundFile(purpose==='SCHOOL_ARCHIVE'?'original':'anonymous',raw)
-        if(pendingUploads.value[purpose as keyof typeof pendingUploads.value]===raw)
-          delete pendingUploads.value[purpose as keyof typeof pendingUploads.value]
       }
     }
     if (demoEnabled && service) await service.submitStudentThesis(thesisId.value)
@@ -476,10 +716,7 @@ async function confirmSubmit() {
   }
 }
 
-onBeforeRouteLeave(() => {
-  if (!dirty.value) return true
-  return window.confirm('当前修改尚未保存，确认离开吗？')
-})
+onBeforeRouteLeave(confirmLeave)
 
 void loadDraft()
 </script>
@@ -493,8 +730,7 @@ void loadDraft()
     :background-locked="showConfirmation || demoDialogOpen"
   >
     <div class="edit-page">
-      <PageHeader
-        eyebrow="PAGE-003 · THESIS SUBMISSION"
+      <PageHeader v-if="demoEnabled"
         title="论文信息与材料提交"
         description="提交前请同时核对原始论文与匿名版。匿名版不得包含姓名、导师、致谢及可识别个人身份的信息。"
       >
@@ -509,7 +745,11 @@ void loadDraft()
         </template>
       </PageHeader>
 
-      <BlindRail
+      <header v-else class="work-tools">
+        <h1>{{ thesisId ? (revisionNote ? '修改并重新提交' : '论文信息与材料提交') : '新建送审论文' }}</h1>
+        <button type="button" @click="router.push('/student/dashboard')">返回我的论文</button>
+      </header>
+      <BlindRail v-if="demoEnabled"
         audience="本人论文信息与学校审核状态"
         hidden-from="评审专家只能看到匿名论文号和匿名版材料"
         stage="提交准备"
@@ -518,47 +758,103 @@ void loadDraft()
       <p v-if="loading" class="page-state">正在加载论文草稿…</p>
       <p v-else-if="loadError" class="page-state page-state--error" role="alert">{{ loadError }} <button type="button" @click="loadDraft">重试加载</button></p>
 
-      <section v-else-if="!demoEnabled && !thesisId" class="paper-form">
-        <h2>新建送审论文</h2>
-        <label>论文题目 <input v-model="createTitle" data-create-title maxlength="255" required></label>
-        <label>关键词（1 至 5 个，用逗号分隔） <input v-model="createKeywordText" data-create-keywords required></label>
-        <template v-if="programs.catalog_id"><p>从本批固定的校内目录选择，校码后显示对应官方学科。</p>
-          <DisciplineSelector :model-value="shownProgram" :options="localOptions" @update:model-value="chooseProgram"/>
-          <p v-if="!localOptions.length">本批暂无开放的校内专业，请联系学校审核员。</p></template>
-        <DisciplineSelector v-else v-model="newDiscipline" :options="disciplineOptions" />
-        <p v-if="!programs.catalog_id && !disciplineOptions.length">本校暂无可选学科，请联系学校审核员。</p>
-        <button type="button" data-action="create-selected-draft" :disabled="!newDiscipline || !createTitle.trim() || !createKeywords.length || createKeywords.length>5 || saving" @click="startDraft">创建论文草稿</button>
-        <p v-if="createError" role="alert">{{ createError }} <button v-if="existingId" type="button" data-open-existing @click="router.replace({query:{...route.query,thesisId:existingId}})">打开已有论文</button><button v-else type="button" @click="loadDraft">刷新可选专业</button></p>
+      <section v-else-if="!demoEnabled && !thesisId && createBatch && cannotStart" class="paper-form new-draft">
+        <p v-if="createBatch.batchName" class="draft-batch">{{ createBatch.batchName }}</p>
+        <p role="status">{{ existingId ? '本批次已有论文，不能重复创建。' : (createBatch.reason || '暂不能新建论文') + '。' + (createBatch.hint ?? '') }}</p>
+        <div>
+          <button v-if="existingId" class="button button--primary" type="button" data-open-existing @click="router.replace({query:{...route.query,thesisId:existingId}})">打开已有论文</button>
+          <button v-else class="button button--quiet" type="button" data-refresh-batch @click="loadDraft">刷新资格</button>
+        </div>
       </section>
+      <fieldset v-else-if="!demoEnabled && !thesisId" class="paper-form new-draft" :disabled="saving">
+        <p class="draft-batch">
+          <span>{{ staleBatch ? '原送审批次（已失效）' : '送审批次' }}</span>
+          <strong>{{ staleBatch || createBatch?.batchName }}</strong>
+        </p>
+        <label>论文题目
+          <input v-model="createTitle" data-create-title maxlength="255" required placeholder="请输入完整论文题目" @input="dirty = true">
+        </label>
+        <label>关键词
+          <input v-model="createKeywordText" data-create-keywords required placeholder="用逗号分隔关键词" @input="dirty = true"
+            aria-describedby="keyword-count" :aria-invalid="createKeywords.length > 5">
+          <small v-if="createKeywords.length > 5" id="keyword-count" role="alert">已填写 {{ createKeywords.length }} 个关键词，请精简至 5 个以内</small>
+          <small v-else id="keyword-count">1 至 5 个，用逗号分隔{{ createKeywords.length ? ' · 已填写 ' + createKeywords.length + ' 个' : '' }}</small>
+        </label>
+        <template v-if="createBatch && !existingId">
+          <template v-if="programs.catalog_id">
+            <p>从本批固定的校内目录选择，校码后显示对应官方学科。</p>
+            <DisciplineSelector :model-value="shownProgram" :options="localOptions" @update:model-value="chooseProgram"/>
+            <p v-if="!localOptions.length">本批暂无开放的校内专业，请联系学校审核员。</p>
+          </template>
+          <DisciplineSelector v-else v-model="newDiscipline" :options="disciplineOptions" />
+          <p v-if="!programs.catalog_id && !disciplineOptions.length">本校暂无可选学科，请联系学校审核员。</p>
+        </template>
+        <p v-if="createError" role="alert">{{ createError }}
+          <button v-if="existingId" type="button" data-open-existing @click="router.replace({query:{...route.query,thesisId:existingId}})">打开已有论文</button>
+          <button v-else type="button" data-refresh-batch @click="loadDraft">刷新资格与专业</button>
+        </p>
+        <footer>
+          <span>创建后可填写摘要并上传论文，提交前可继续编辑</span>
+          <button type="button" class="button button--primary" data-action="create-selected-draft" :disabled="!canCreate" @click="startDraft">{{saving ? '正在创建…' : '创建论文草稿'}}</button>
+        </footer>
+      </fieldset>
       <section v-else-if="!demoEnabled && realDetail && (realDetail.stage!=='DRAFT' || !realDetail.current_version?.is_editable)" class="paper-form">
         <h2>{{ realDetail.current_version?.title || '已有论文' }}</h2>
         <p>本批次已有这篇论文，当前版本不可编辑。请返回工作台查看进度和可执行操作。</p>
         <RouterLink to="/student/dashboard">查看我的论文</RouterLink>
       </section>
       <form v-else class="paper-form" @submit.prevent>
-        <StudentIdentityPanel :identity="identity" />
+        <aside v-if="revisionNote" class="revision-note" aria-label="重新提交前请核对">
+          <span>{{ revisionNote }}</span>
+          <button type="button" data-jump-anonymous @click="editor?.focusField('anonymous')">前往匿名稿</button>
+          <button v-if="returnedBySchool" type="button" data-recheck-returned
+            :disabled="checking || saving || submitting || preparingTransform || refreshingChecklist || paused || concealed || transformOpen || !!redaction"
+            @click="recheckReturned">保存并复检匿名稿</button>
+        </aside>
+        <StudentIdentityPanel v-if="demoEnabled" :identity="identity" />
+        <details v-else class="identity-summary">
+          <summary>核对学籍与批次 · {{ identity.studentName }} · {{ identity.batch }}</summary>
+          <StudentIdentityPanel :identity="identity" />
+        </details>
         <ThesisMaterialEditor
           ref="editor"
+          :pending-uploads="demoEnabled ? undefined : pendingUploads"
+          :cleared-materials="clearedMaterials"
+          :field-error="fieldError ?? rejectedFile"
           :model-value="form"
           :discipline-options="demoEnabled ? undefined : disciplineOptions"
           :identity-tokens="[identity.studentName, identity.studentId]"
           @update:model-value="updateForm"
           @native-file="onNativeFile">
-          <template v-if="!demoEnabled && programs.catalog_id" #discipline>
+          <template v-if="!demoEnabled && programs.catalog_id" #discipline="{error}">
             <div><p>校内专业 · 本批固定目录</p>
             <p v-if="!localCode">原稿已选官方学科 {{form.discipline.code}} {{form.discipline.name}}；可保留原稿，或主动改选校内专业。</p>
-            <DisciplineSelector :model-value="shownProgram" :options="localOptions" @update:model-value="chooseProgram"/>
+            <DisciplineSelector :model-value="shownProgram" :options="localOptions" :error="error" @update:model-value="chooseProgram"/>
             <p v-if="!localOptions.length">当前无可选项，请联系学校审核员。</p></div>
           </template>
+          <template v-if="!demoEnabled && realDetail?.stage === 'DRAFT'" #file-actions>
+            <button type="button" data-open-pdf-transform :disabled="saving || submitting || checking || preparingTransform || refreshingChecklist || !!clearedMaterials.length"
+              @click="openTransform">{{ preparingTransform ? '正在保存材料…' : '保存并处理 PDF 材料' }}</button>
+          </template>
+          <template v-if="!demoEnabled && realDetail && !transformOpen" #inspection>
+            <p v-if="paused" role="alert">暂时无法核对草稿，已暂停预览。<button type="button" @click="retry">重新核对</button></p>
+            <p v-if="replaced" role="status" data-replaced>{{ replaced }}</p>
+            <SensitiveFindingPanel v-if="!paused" v-show="!concealed"
+              :detail="realDetail" :busy="checking" @unavailable="materialsUnavailable"
+              :allow-redact="canReplace" @redact="previewReplacement"
+              :disabled="saving || submitting || preparingTransform || refreshingChecklist" :invalidated="reportInvalidated" @check="checkDraft" />
+            <p v-if="hasPendingFiles && !reportInvalidated && realDetail.anonymization.report_id">先保存待上传的原始论文，再处理匿名版。</p>
+            <p v-if="checkError" role="alert">{{checkError}}</p>
+            <MaterialCheckHistory v-if="!paused && !concealed" :thesis-id="realDetail.id"
+              :latest="realDetail.anonymization" :invalidated="reportInvalidated || realDetail.anonymization.stale" />
+          </template>
         </ThesisMaterialEditor>
-
-        <button v-if="!demoEnabled && realDetail?.stage === 'DRAFT'" type="button" data-open-pdf-transform
-          :disabled="saving || submitting || checking || preparingTransform" @click="openTransform">{{preparingTransform ? '正在保存材料…' : '保存并处理 PDF 材料'}}</button>
+        <RedactionPreview v-if="redaction && realDetail" :thesis-id="realDetail.id" :version="realDetail.version"
+          :content-revision="contentRevision" v-bind="redaction" :paused="paused || concealed"
+          @retry="retry" @close="closeReplacement" @applied="recheckReplacement" />
         <Transition name="confirmation"><PdfTransformDialog v-if="transformOpen && realDetail" :thesis-id="realDetail.id" :version="realDetail.version" :content-revision="contentRevision"
-          :files="realDetail.current_version?.files ?? []" @close="transformOpen=false" @applied="appliedTransform" /></Transition>
-        <SensitiveFindingPanel v-if="!demoEnabled && realDetail" :detail="realDetail" :busy="checking"
-          :disabled="saving || submitting" :invalidated="dirty || !!pendingUploads.EXPERT_REVIEW || !form.files.some(file => file.purpose === 'EXPERT_REVIEW')" @check="checkDraft" />
-        <p v-if="checkError" role="alert">{{checkError}}</p>
+          :files="realDetail.current_version?.files ?? []" :paused="paused || concealed"
+          @retry="retry" @close="closeTransform" @applied="appliedTransform" /></Transition>
         <p v-if="validationError" class="validation-error" data-validation-error role="alert">
           {{ validationError }}
         </p>
@@ -568,44 +864,45 @@ void loadDraft()
           <p v-if="realDetail.draft_eligibility_status === 'SUSPENDED'">原批次资格已暂停，仅限制新建论文；已有草稿仍可提交。</p>
           <p v-else-if="realDetail.draft_eligibility_status">已核对本论文的原批次资格记录</p>
           <ul v-if="issues.length"><li v-for="issue in issues" :key="issue.message">
-            {{issue.message}} <button v-if="issue.field" type="button" @click="editor?.focusField(issue.field)">去填写</button>
+            {{issue.message}} <button v-if="issue.field" type="button" @click="focusIssue(issue.field, issue.message)">去填写</button>
           </li></ul>
           <p v-else>当前表单没有缺项，提交时将再次核验专业和文件。</p>
-          <p v-if="pendingUploads.SCHOOL_ARCHIVE || pendingUploads.EXPERT_REVIEW">本地已选文件会在确认提交时上传，尚未完成服务端核验。</p>
+          <p v-if="hasPendingFiles">保存草稿或确认提交时会上传所选文件。</p>
         </section>
         <footer class="paper-form__footer">
           <div>
-            <p>系统将在学校确认匿名检测结果后，才允许进入专家匹配环节。</p>
+            <p v-if="demoEnabled">系统将在学校确认匿名检测结果后，才允许进入专家匹配环节。</p>
             <div v-if="saveConflict" data-save-status role="alert">其他页面已改动内容或材料。本页输入已保留，请核对服务器版本。
               <button type="button" @click="compareServerCopy">查看服务器版本</button>
               <dl v-if="serverCopy?.current_version"><dt>服务器题目和摘要</dt><dd>{{serverCopy.current_version.title}} · {{serverCopy.current_version.abstract}}</dd>
                 <dt>专业与关键词</dt><dd>{{serverCopy.current_version.discipline_name}} {{serverCopy.current_version.school_program?.code}} · {{serverCopy.current_version.keywords.join('、')}}</dd>
                 <dt>服务器材料</dt><dd>{{serverCopy.current_version.files.map(f=>f.filename).join('、') || '无'}}</dd></dl>
               <p>请另存所需输入后，重新打开论文进行合并。</p></div>
-            <small v-else-if="saveFailed" data-save-status>保存失败，请重试。</small>
+            <small v-else-if="rejectedFile" data-save-status>请更换{{ rejectedFile.field === 'original' ? '原始' : '匿名版' }}论文，或取消本次选择</small>
+            <small v-else-if="saveFailed" data-save-status role="alert">{{ hasPendingFiles ? '材料未全部保存，待上传文件已保留，请重试。' : '保存失败，请重试。' }}</small>
             <small v-else-if="dirty" data-save-status>
-              有未保存修改<span v-if="lastSavedAt"> · 上次保存 {{ lastSavedAt }}</span>
+              草稿有未保存修改<span v-if="lastSavedAt"> · 上次保存 {{ lastSavedAt }}</span>
             </small>
-            <small v-else-if="pendingUploads.SCHOOL_ARCHIVE || pendingUploads.EXPERT_REVIEW" data-save-status>元数据已保存；所选文件尚未上传</small>
-            <small v-else-if="lastSavedAt" data-save-status>已保存 · {{ lastSavedAt }}</small>
-            <small v-else data-save-status>材料已同步</small>
+            <small v-else-if="hasPendingFiles" data-save-status>草稿信息已保存，仍有文件待上传</small>
+            <small v-else-if="clearedMaterials.length" data-save-status>草稿已保存，已上传的文件仍保留</small>
+            <small v-else data-save-status>{{ demoEnabled && !lastSavedAt ? '暂无修改' : '草稿已保存' }}<span v-if="lastSavedAt"> · {{ lastSavedAt }}</span></small>
           </div>
           <div class="paper-form__actions">
             <button
               class="button button--quiet"
               data-action="save-draft"
               type="button"
-              :disabled="saving"
+              :disabled="!!rejectedFile || saving || checking || submitting || preparingTransform || refreshingChecklist"
               @click="saveDraft"
             >
-              {{ saving ? '保存中…' : saveFailed ? '重新保存' : '保存草稿' }}
+              {{ saving ? '保存中…' : saveFailed && !rejectedFile ? '重新保存' : '保存草稿' }}
             </button>
             <button
               ref="submitOpener"
               class="button button--primary"
               data-action="open-submit-confirmation"
               type="button"
-              :disabled="refreshingChecklist || saving || checking || submitting"
+              :disabled="refreshingChecklist || saving || checking || submitting || preparingTransform"
               @click="openSubmitConfirmation"
             >
               提交学校审核
@@ -616,6 +913,7 @@ void loadDraft()
     </div>
 
     <StudentDemoScenarioController
+      v-if="StudentDemoScenarioController"
       :enabled="demoEnabled"
       @changed="loadDraft"
       @reset-dialog-change="demoDialogOpen = $event"
@@ -631,10 +929,9 @@ void loadDraft()
           aria-labelledby="confirm-title"
           @keydown="handleConfirmationKeydown"
         >
-          <span class="confirm-dialog__mark" aria-hidden="true">审</span>
           <h2 id="confirm-title">确认提交论文？</h2>
           <p>
-            提交后将进入学校材料审核。审核完成前你不能再次替换文件，如需修改请联系学校管理员退回。
+            提交后将进入学校材料审核，已提交的文件不能直接替换。首次派单前，可在“我的论文”中撤回，修改后需重新提交。
           </p>
           <p v-if="submitError" class="confirm-dialog__error" data-submit-error role="alert">
             {{ submitError }}
@@ -645,9 +942,15 @@ void loadDraft()
               <dd>{{ form.title }}</dd>
             </div>
             <div>
-              <dt>匿名论文号</dt>
+              <dt>{{ demoEnabled ? '匿名论文号' : '论文编号' }}</dt>
               <dd>{{ anonymousId }}</dd>
             </div>
+            <template v-if="!demoEnabled">
+              <div v-for="[local, purpose] in filePurposes" :key="local">
+                <dt>{{ purpose === 'original' ? '原始论文' : '匿名版论文' }}</dt>
+                <dd>{{ form.files.find(file => file.purpose === local)?.name }}</dd>
+              </div>
+            </template>
           </dl>
           <footer>
             <button
@@ -678,10 +981,37 @@ void loadDraft()
 <style scoped>
 .checklist{padding:1rem;border:1px solid #ccdbea;border-radius:.4rem}.checklist h2{font-size:1rem}.checklist li{margin:.35rem 0}.checklist button{color:#174a79;cursor:pointer}
 
-.edit-page,
-.paper-form {
-  display: grid;
-  gap: 1rem;
+.edit-page, .paper-form { display:grid; grid-template-columns:minmax(0,1fr); gap:1rem }
+.edit-page:has(.new-draft) {width:min(100%, 50rem);margin-inline:auto}
+.new-draft {min-width:0;margin:0;background:var(--color-bg);border:1px solid var(--color-border);border-radius:.5rem;padding:clamp(1rem,3vw,1.5rem);font-size:.875rem}
+.new-draft > label {display:grid;gap:.4rem}
+.new-draft > label,.new-draft :deep(.discipline-selector > label) {font-weight:600;color:#344960;font-size:.875rem}
+.new-draft input {min-width:0;min-height:2.625rem;padding:.5rem .75rem;border:1px solid #cad5df;border-radius:.35rem;background:#fbfcfe;font-weight:400}
+.new-draft input[aria-invalid=true] {border-color:var(--color-danger)}
+.new-draft small,.new-draft :deep(.discipline-selector small),.new-draft footer span {font-weight:400;font-size:.8125rem;color:var(--color-text-secondary)}
+.new-draft p {margin:0}
+.draft-batch {display:flex;align-items:baseline;flex-wrap:wrap;gap:.25rem .75rem;color:var(--color-text-secondary);overflow-wrap:anywhere;border-bottom:1px solid var(--color-border);padding-bottom:1rem}
+.draft-batch strong {color:var(--color-text-primary);font-weight:600}
+.new-draft [role=alert] {color:var(--color-danger)}
+.new-draft [role=alert] button {color:var(--color-primary);cursor:pointer;text-decoration:underline}
+.new-draft footer {display:flex;align-items:center;flex-wrap:wrap;gap:.75rem;justify-content:space-between;border-top:1px solid var(--color-border);padding-top:1rem;margin-top:.25rem}
+.new-draft .button:disabled {cursor:not-allowed}
+@media(max-width:640px) { .new-draft .button {width:100%} }
+.revision-note button { color:var(--color-primary); cursor:pointer; text-decoration:underline; white-space:nowrap }
+.revision-note {display:flex; align-items:center; flex-wrap:wrap; gap:.5rem 1rem; justify-content:space-between}
+.revision-note span {white-space:pre-line; overflow-wrap:anywhere}
+.identity-summary summary { color:var(--color-primary); font-size:.875rem; cursor:pointer; overflow-wrap:anywhere }
+.identity-summary[open] summary {margin-bottom:.65rem}
+[data-open-pdf-transform] { margin-left:auto; font-size:.875rem; color:var(--color-primary); cursor:pointer; }
+[data-open-pdf-transform]:enabled:hover { text-decoration:underline; }
+[data-replaced] { color:var(--color-primary); font-size:.875rem; margin-bottom:.5rem; font-weight:600; }
+[data-open-pdf-transform]:disabled { opacity:.55; cursor:default; }
+.revision-note {
+  border-left: 3px solid var(--color-primary);
+  padding: 0.875rem 1rem;
+  background: var(--color-bg);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 
 .page-state,
@@ -769,30 +1099,26 @@ void loadDraft()
 
 .confirm-dialog {
   width: min(30rem, 100%);
-  padding: 1.5rem;
-  border-top: 0.25rem solid #1b4f8a;
-  background: white;
-  box-shadow: 0 1rem 3rem rgb(0 0 0 / 0.25);
-}
-
-.confirm-dialog__mark {
-  display: inline-grid;
-  width: 2rem;
-  height: 2rem;
-  place-items: center;
-  border: 1px solid #1b4f8a;
-  color: #1b4f8a;
-  font-family: var(--font-display);
+  min-width: 0;
+  max-height: calc(100dvh - 2rem);
+  overflow: auto;
+  overflow-wrap: anywhere;
+  padding: 1.25rem;
+  border: 1px solid var(--color-border);
+  border-radius: .5rem;
+  background: var(--color-bg);
+  box-shadow: var(--shadow-md);
 }
 
 .confirm-dialog h2 {
-  margin: 0.75rem 0 0;
-  color: #243746;
-  font-family: var(--font-display);
+  margin: 0;
+  font-size: 1.125rem;
+  font-weight: 600;
 }
 
 .confirm-dialog p {
-  color: #60707d;
+  font-size: .875rem;
+  color: var(--color-text-secondary);
   line-height: 1.7;
 }
 
@@ -805,8 +1131,12 @@ void loadDraft()
 
 .confirm-dialog dl {
   padding: 0.75rem;
+  font-size: .875rem;
   background: #f4f7f9;
 }
+
+.confirm-dialog dt { flex-shrink: 0; }
+.confirm-dialog dl div + div { margin-top: .5rem; }
 
 .confirm-dialog dl div,
 .confirm-dialog footer {
@@ -816,8 +1146,10 @@ void loadDraft()
 }
 
 .confirm-dialog dd {
+  min-width: 0;
   margin: 0;
   text-align: right;
+  text-wrap: balance;
 }
 
 .confirm-dialog footer {

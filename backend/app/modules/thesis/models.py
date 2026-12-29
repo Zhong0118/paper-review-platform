@@ -48,6 +48,7 @@ class ThesisVersion(BaseModel):
     discipline_code: Mapped[str] = mapped_column(String(32), nullable=False, default="")
     discipline_name: Mapped[str] = mapped_column(String(128), nullable=False, default="")
     keywords: Mapped[list] = mapped_column(JSONB, nullable=False, default=list)
+    pdf_keyword_hashes: Mapped[list[str] | None] = mapped_column(JSONB(none_as_null=True), deferred=True)
     is_editable: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
     submitted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
@@ -86,4 +87,16 @@ class TenantSensitiveTerms(BaseModel):
     __tablename__ = "tenant_sensitive_terms"
     tenant_id: Mapped[UUID] = mapped_column(ForeignKey("tenants.id"), unique=True, nullable=False)
     terms: Mapped[list] = mapped_column(JSONB, nullable=False, default=list)
+    format_rules: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict)
     version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+
+
+class FormatCheckRun(BaseModel):
+    __tablename__ = "format_check_runs"
+    tenant_id: Mapped[UUID] = mapped_column(ForeignKey("tenants.id"))
+    actor_id: Mapped[UUID] = mapped_column(ForeignKey("users.id"))
+    role: Mapped[str] = mapped_column(String(32))
+    batch: Mapped[bool]
+    rules_version: Mapped[int]
+    rules: Mapped[dict] = mapped_column(JSONB)
+    items: Mapped[list] = mapped_column(JSONB)

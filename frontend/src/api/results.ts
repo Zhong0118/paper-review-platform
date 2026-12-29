@@ -16,7 +16,15 @@ export interface PublishedItem {
   revision_advice?: string
 }
 
-export interface SchoolResults {
+export interface PublicationInfo {
+  publication_no: number
+  published_at: string
+}
+
+export type SchoolCorrectionState = 'IN_PROGRESS' | 'AWAITING_SCHOOL' | null
+
+export interface SchoolResults extends Partial<PublicationInfo> {
+  correction_state: SchoolCorrectionState
   snapshot_schema_version: number
   thesis_id: string
   stage: string
@@ -30,6 +38,22 @@ export interface SchoolResults {
   outcome: ReviewOutcome | null
 }
 
+export interface SchoolResultChoice {
+  id: string
+  stage: string
+  allowed_actions: string[]
+  current_version: { title: string; discipline_name: string | null }
+  review_batch: { id: string; name: string; code: string }
+  correction_state: SchoolCorrectionState
+  quality?: { total: number | null; outcome: ReviewOutcome['code'] | null; check_codes: string[] | null } | null
+}
+
+export function listSchoolResultQueue(thesisId?: string, scope: TimeScope = 'all', report?: TimeScopeReporter) {
+  const options = scopeOptions(scope, report)
+  if (thesisId) options.params.thesis_id = thesisId
+  return httpApi.get<SchoolResultChoice[]>('/school-review/result-queue', options)
+}
+
 export function getSchoolResults(thesisId: string) {
   return httpApi.get<SchoolResults>(`/school-review/theses/${thesisId}/results`)
 }
@@ -39,7 +63,7 @@ export function publishThesis(thesisId: string, version: number, options?: Reque
 }
 
 export function getPublishedResult(thesisId: string) {
-  return httpApi.get<{ snapshot_schema_version: number; thesis_id: string; base_result_id: string; effective_revision_id: string | null; total: number; correction_pending: boolean; items: PublishedItem[]; rule_snapshot: ReviewRule; outcome: ReviewOutcome }>(
+  return httpApi.get<PublicationInfo & { snapshot_schema_version: number; thesis_id: string; base_result_id: string; effective_revision_id: string | null; total: number; correction_pending: boolean; items: PublishedItem[]; rule_snapshot: ReviewRule; outcome: ReviewOutcome }>(
     `/my/theses/${thesisId}/published-result`,
   )
 }

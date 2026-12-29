@@ -75,7 +75,46 @@ it.each(['strengths', 'evaluations.topicValue'])('restores and locates Unicode f
   expect(input.element.value).toBe(text)
   await wrapper.get('[data-action="check-comments"]').trigger('click')
   await flushPromises()
-  await wrapper.findAll('button').find(button => button.text() === '定位原文')!.trigger('click')
+  await wrapper.findAll('button').find(button => button.text() === '定位评语')!.trigger('click')
   expect(document.activeElement).toBe(input.element)
   expect(input.element.value.slice(input.element.selectionStart, input.element.selectionEnd)).toBe('错词')
+})
+
+it('locates the other occurrence of a repeated sentence within the current draft', async () => {
+  const sentence = '论文研究的实验结果仍需要补充独立样本验证并说明局限性'
+  api.getReviewChecks.mockResolvedValue({ ...report, findings: [{
+    ...report.findings[0], code: 'REPEATED_SENTENCE', field: 'revisionAdvice', start: 0, end: sentence.length,
+    suggestion: null, related: { field: 'issues', start: 2, end: 2 + sentence.length },
+  }] })
+  const wrapper = mount(ReviewFormPane, { attachTo: document.body, props: { locked: false,
+    draft: { ...draft, issues: '😀。' + sentence + '。', revisionAdvice: sentence }, checkTarget: { kind: 'task', id: 'owned-a' } } })
+  await wrapper.get('[data-action="check-comments"]').trigger('click')
+  await flushPromises()
+  await wrapper.findAll('button').find(button => button.text() === '对照另一处')!.trigger('click')
+  const input = wrapper.get<HTMLTextAreaElement>('textarea[name="mainIssues"]').element
+  expect(document.activeElement).toBe(input)
+  expect(input.value.slice(input.selectionStart, input.selectionEnd)).toBe(sentence)
+})
+
+it.each(['task', 'correction'])('only applies the selected typo and requires a new check in %s', async (kind) => {
+  const typo = { ...report.findings[0], code: 'SUSPECTED_TYPO', suggestion: '正词' }
+  api.getReviewChecks.mockResolvedValueOnce({ ...report, findings: [
+    typo, { ...typo, field: 'issues', code: 'INAPPROPRIATE_WORDING', suggestion: '请就事论事' },
+  ] })
+  const wrapper = form(kind)
+  await wrapper.get('[data-action="check-comments"]').trigger('click')
+  await flushPromises()
+  expect(wrapper.text()).toContain('2 类')
+  expect(wrapper.findAll('[data-apply-typo]')).toHaveLength(1)
+  await wrapper.get('[data-check-code="INAPPROPRIATE_WORDING"]').setValue(true)
+  await wrapper.get('[data-apply-typo]').trigger('click')
+  expect(wrapper.get<HTMLTextAreaElement>('[name="overallComment"]').element.value).toBe('😀甲正词乙')
+  expect(wrapper.emitted('edited')?.at(-1)?.[0]).toMatchObject({ overallComment: '😀甲正词乙', issues: draft.issues })
+  expect(wrapper.find('input[data-check-code]').exists()).toBe(false)
+  expect(wrapper.get('[data-action="submit-final-review"]').attributes('disabled')).toBeDefined()
+  api.getReviewChecks.mockResolvedValueOnce({ ...report, findings: [] })
+  await wrapper.get('[data-action="check-comments"]').trigger('click')
+  await flushPromises()
+  expect(api.getReviewChecks.mock.calls.at(-1)?.[1].overallComment).toBe('😀甲正词乙')
+  expect(wrapper.get('[data-action="submit-final-review"]').attributes('disabled')).toBeUndefined()
 })

@@ -35,6 +35,8 @@ describe('real submit wiring adapters', () => {
     const mapped = toStudentThesisDetail(detail)
     expect(mapped.studentVisibleStage).toBe('SCHOOL_REVIEW')
     expect(mapped.allowedActions).toContain('WITHDRAW_BEFORE_DISPATCH')
+    detail.recent_events.push({ action: 'withdraw', from_stage: 'PREPARING', to_stage: 'DRAFT', reason: '补充附件' })
+    expect(toStudentThesisDetail(detail).timeline.at(-1)?.message).toBe('已撤回 · 补充附件')
   })
 
   it('copies student identity from API projection', () => {

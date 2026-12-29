@@ -11,6 +11,22 @@ from tests.conftest import _test_url, isolated_runtime_roles
 
 
 @pytest.mark.asyncio
+async def test_readiness_can_only_read_the_version_with_business_credentials(runtime_business_session, runtime_auth_session):
+    from types import SimpleNamespace
+
+    from app.api import readyz
+
+    result = await readyz(SimpleNamespace(state=SimpleNamespace()), runtime_business_session)
+    assert result['data']['status'] == 'ready'
+    for session in (runtime_business_session, runtime_auth_session):
+        privileges = (await session.execute(text("""
+            SELECT has_table_privilege('alembic_version', 'SELECT'),
+                   has_table_privilege('alembic_version', 'INSERT, UPDATE, DELETE, TRUNCATE')
+        """))).one()
+        assert privileges == (session is runtime_business_session, False)
+
+
+@pytest.mark.asyncio
 async def test_runtime_role_is_not_owner_or_bypass():
     from scripts.acceptance_server import acceptance_environment
 
@@ -86,7 +102,7 @@ async def test_runtime_sessions_have_only_their_own_schema_privileges(
           AND c.relname <> 'alembic_version'
     """), {"owner": roles.owner_role, "business": roles.business_role,
            "schema": roles.schema}).one()
-    assert count == 41
+    assert count == 45
     assert all_owned is True
     assert no_truncate is True
     assert no_references is True

@@ -10,7 +10,9 @@ from app.db.session import get_session
 from app.modules.audit import service as audit_service
 from app.modules.auth.deps import CurrentUser, require_roles
 from app.modules.tenant import service
-from app.modules.tenant.schema import CreateBatchInput, CreateEligibilityInput, CreateTenantInput, UpdateBatchInput, VersionInput
+from app.modules.tenant.schema import (
+    CreateBatchInput, CreateCollegeInput, CreateEligibilityInput, CreateTenantInput, UpdateBatchInput, VersionInput,
+)
 from app.modules.user.schema import CreateTenantUserInput, ResetPasswordInput
 from app.shared.enums import RoleCode
 
@@ -26,10 +28,7 @@ async def tenants(
     session: AsyncSession = Depends(get_session),
 ):
     rows = await service.list_tenants(session)
-    return ok(
-        [await service.serialize_tenant(session, row) for row in rows],
-        request_id=getattr(request.state, "request_id", None),
-    )
+    return ok(rows, request_id=getattr(request.state, "request_id", None))
 
 
 @system_router.post("/tenants")
@@ -90,6 +89,43 @@ async def resume_tenant(
     idempotency_key: str = Header(alias="Idempotency-Key"),
 ):
     return await _change_status(tenant_id, "ACTIVE", f"system.tenant.{tenant_id}.resume", request, current, session, idempotency_key)
+
+
+@system_router.get("/tenants/{tenant_id}/colleges")
+async def tenant_colleges(
+    tenant_id: UUID, request: Request,
+    current: CurrentUser = Depends(require_roles(RoleCode.SYSTEM_ADMIN)),
+    session: AsyncSession = Depends(get_session),
+):
+    return ok(await service.list_colleges(session, tenant_id), request_id=getattr(request.state, "request_id", None))
+
+
+@system_router.post("/tenants/{tenant_id}/colleges")
+async def create_college(
+    tenant_id: UUID, body: CreateCollegeInput, request: Request,
+    current: CurrentUser = Depends(require_roles(RoleCode.SYSTEM_ADMIN)),
+    session: AsyncSession = Depends(get_session),
+    idempotency_key: str = Header(alias="Idempotency-Key", min_length=1, max_length=128),
+):
+    payload = body.model_dump(mode="json")
+    route = f"system.tenant.{tenant_id}.create-college"
+    request_id = getattr(request.state, "request_id", None)
+    cached = await audit_service.replay(session, current, idempotency_key, route, payload)
+    if cached is not None:
+        return ok(cached, request_id=request_id)
+    data = await service.create_college(session, current, tenant_id, body, request_id)
+    await audit_service.remember(session, current, idempotency_key, route, payload, data)
+    await session.commit()
+    return ok(data, request_id=request_id)
+
+
+@school_admin_router.get("/colleges")
+async def school_colleges(
+    request: Request,
+    current: CurrentUser = Depends(require_roles(RoleCode.SCHOOL_REVIEWER)),
+    session: AsyncSession = Depends(get_session),
+):
+    return ok(await service.list_colleges(session, current.tenant_id), request_id=getattr(request.state, "request_id", None))
 
 
 @system_router.get("/tenants/{tenant_id}/reviewers")
@@ -259,9 +295,10 @@ async def archive_batch(
     return await _batch_command(batch_id, "archive", "ARCHIVED", body, request, current, session, idempotency_key)
 
 
+@school_admin_router.get("/eligibilities")
 @school_admin_router.get("/batches/{batch_id}/eligibilities")
 async def eligibilities(
-    batch_id: UUID, request: Request,
+    request: Request, batch_id: UUID | None = None,
     current: CurrentUser = Depends(require_roles(RoleCode.SCHOOL_REVIEWER)),
     session: AsyncSession = Depends(get_session),
 ):

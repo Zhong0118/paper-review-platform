@@ -1,21 +1,25 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, ref } from 'vue'
-import { useRouter } from 'vue-router'
+import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import BlindRail from '@/components/app/BlindRail.vue'
 import PageHeader from '@/components/app/PageHeader.vue'
 import { useScenarioService } from '@/demo/serviceProvider'
-import { beijingTime } from '@/api/taskTiming'
-import { acceptTask, getInvitation, listExpertTasks, rejectTask } from '@/api/expertTasks'
-import type { ExpertTaskSummary } from '@/demo/types'
+import { reviewPeriod } from '@/api/taskTiming'
+import AcceptTaskDialog from '../components/AcceptTaskDialog.vue'
+import { isAccessDenied, isConflict } from '@/api/errors'
+import { getInvitation, listExpertTasks, rejectTask } from '@/api/expertTasks'
+import { toExpertTask, type ExpertTaskItem } from '../task'
 import PortalLayout from '@/layouts/PortalLayout.vue'
 import { portalMenus } from '@/router/menus'
 import { useAuthStore } from '@/stores/auth'
 
 const router = useRouter()
+const route = useRoute()
+const auth = useAuthStore()
 const demoEnabled = import.meta.env.VITE_DEMO_MODE === 'true'
 const service = demoEnabled ? useScenarioService() : null
 
-const task = ref<ExpertTaskSummary | null>(null)
+const task = ref<ExpertTaskItem | null>(null)
 const loading = ref(true)
 const error = ref('')
 
@@ -30,11 +34,6 @@ const rejectDialogOpener = ref<HTMLElement | null>(null)
 
 // 接受二次确认
 const acceptOpen = ref(false)
-const acceptPending = ref(false)
-const acceptError = ref('')
-const acceptDialog = ref<HTMLElement | null>(null)
-const acceptDialogOpener = ref<HTMLElement | null>(null)
-
 const isOtherReason = computed(() => rejectReason.value === '其他')
 // 提交原因：选择「其他」时必须以「其他：说明」提交（设计规格 §5.6 下拉+说明）。
 const submittedReason = computed(() =>
@@ -48,102 +47,48 @@ const canConfirmReject = computed(
     (rejectReason.value !== '其他' || rejectOtherDetail.value.trim() !== ''),
 )
 
-onMounted(async () => {
+let generation = 0
+async function loadInvitation() {
+  const request = ++generation
+  task.value = null
+  error.value = ''
+  loading.value = true
+  acceptOpen.value = rejectOpen.value = false
+  rejectPending.value = false
+  rejectError.value = ''
   try {
     if (demoEnabled && service) {
       const tasks = await service.listExpertTasks({ own: true })
-      task.value = tasks.find((t) => t.status === 'INVITED') ?? tasks[0] ?? null
-    } else {
-      const tasks = await listExpertTasks()
-      const invited = tasks.find((t) => t.status === 'INVITED')
-      task.value = invited
-        ? ({
-            id: invited.id,
-            status: invited.status,
-            thesisTitle: '',
-            anonymousId: invited.id.slice(0, 8),
-          } as unknown as ExpertTaskSummary)
-        : null
-      if (invited) {
-        const invitation = await getInvitation(invited.id)
-        task.value = {
-          ...(task.value as ExpertTaskSummary),
-          anonymousId: invitation.anonymous_id,
-          acceptBy: beijingTime(invitation.deadline?.accept_due_at),
-          overdue: invitation.deadline?.overdue ?? false,
-          anonymousTitle: invitation.anonymous_title || '匿名论文',
-          discipline: { code: invitation.discipline_code, name: invitation.discipline_name },
-        } as ExpertTaskSummary
-      }
-    }
-  } catch (err) {
-    error.value = err instanceof Error ? err.message : '邀请信息加载失败。'
-  } finally {
-    loading.value = false
-  }
-})
-
-async function requestAccept() {
-  if (!task.value) return
-  acceptOpen.value = true
-  acceptError.value = ''
-  if (document.activeElement instanceof HTMLElement) {
-    acceptDialogOpener.value = document.activeElement
-  }
-  await nextTick()
-  acceptDialog.value?.querySelector<HTMLElement>('[data-action="confirm-accept-task"]')?.focus()
-}
-
-async function cancelAccept() {
-  if (acceptPending.value) return
-  acceptOpen.value = false
-  acceptError.value = ''
-  await nextTick()
-  acceptDialogOpener.value?.focus()
-  acceptDialogOpener.value = null
-}
-
-function handleAcceptKeydown(event: KeyboardEvent) {
-  if (event.key === 'Escape') {
-    event.preventDefault()
-    void cancelAccept()
-    return
-  }
-  if (event.key !== 'Tab') return
-  const focusable = Array.from(
-    acceptDialog.value?.querySelectorAll<HTMLElement>(
-      'button:not(:disabled), select, textarea, input',
-    ) ?? [],
-  )
-  if (focusable.length === 0) return
-  const activeIndex = focusable.indexOf(document.activeElement as HTMLElement)
-  const nextIndex = event.shiftKey
-    ? activeIndex <= 0
-      ? focusable.length - 1
-      : activeIndex - 1
-    : activeIndex < 0 || activeIndex === focusable.length - 1
-      ? 0
-      : activeIndex + 1
-  event.preventDefault()
-  focusable[nextIndex]?.focus()
-}
-
-async function confirmAccept() {
-  if (!task.value || acceptPending.value) return
-  acceptPending.value = true
-  acceptError.value = ''
-  try {
-    if (!demoEnabled) {
-      await acceptTask(task.value.id)
-      await router.push({ path: '/expert/review', query: { task_id: task.value.id } })
+      if (request === generation) task.value = tasks.find(t => t.status === 'INVITED') ?? tasks[0] ?? null
       return
     }
-    if (service) await service.acceptExpertTask(task.value.id)
-    await router.push('/expert/review')
+    const id = route.query.task_id
+    const pending = (await listExpertTasks()).filter(t => t.status === 'INVITED')
+    if (request !== generation) return
+    if (id === undefined && !pending.length) return
+    const selected = id === undefined && pending.length === 1 ? pending[0] : pending.find(t => t.id === id)
+    if (!selected) throw new Error('请从任务列表选择有效的待接邀请')
+    const invitation = await getInvitation(selected.id)
+    if (request !== generation) return
+    if (invitation.id !== selected.id || invitation.status !== 'INVITED') {
+      throw new Error('邀请状态已变更，请返回任务列表')
+    }
+    task.value = toExpertTask(invitation)
   } catch (err) {
-    acceptError.value = err instanceof Error ? err.message : '接受任务失败，请稍后重试。'
-    acceptPending.value = false
+    if (request === generation) error.value = err instanceof Error ? err.message : '邀请信息加载失败'
+  } finally {
+    if (request === generation) loading.value = false
   }
+}
+
+watch([() => route.query.task_id, () => auth.user?.id], loadInvitation, { immediate: true })
+onBeforeUnmount(() => generation++)
+
+function unavailable() {
+  acceptOpen.value = rejectOpen.value = false
+  rejectPending.value = false
+  task.value = null
+  error.value = '邀请状态已变更，请从任务列表重新核对'
 }
 
 async function openRejectDialog() {
@@ -194,14 +139,19 @@ function handleRejectKeydown(event: KeyboardEvent) {
 
 async function confirmReject() {
   if (!task.value || rejectPending.value || !canConfirmReject.value) return
+  const request = generation
   rejectPending.value = true
   rejectError.value = ''
   try {
     if (!demoEnabled) await rejectTask(task.value.id, submittedReason.value)
     else if (service) await service.rejectExpertTask(task.value.id, submittedReason.value)
+    if (request !== generation) return
     rejectOpen.value = false
     task.value = null
+    if (!demoEnabled) await router.replace('/expert/tasks')
   } catch (err) {
+    if (request !== generation) return
+    if (!demoEnabled && (isConflict(err) || isAccessDenied(err))) return unavailable()
     rejectError.value = err instanceof Error ? err.message : '拒绝任务失败，请稍后重试。'
     rejectPending.value = false
   }
@@ -213,21 +163,26 @@ async function confirmReject() {
     :menu-items="portalMenus('expert', demoEnabled)"
     active-path="/expert/tasks"
     context-label="专家端 · 双盲评阅"
-    :user-name="useAuthStore().user?.displayName ?? '周明远教授'"
+    :background-locked="acceptOpen || rejectOpen"
+    :user-name="auth.user?.displayName ?? '周明远教授'"
   >
-    <div class="invite-page">
-      <PageHeader
+    <div class="invite-page" :class="{ live: !demoEnabled }">
+      <PageHeader v-if="demoEnabled"
         eyebrow="PAGE-009 · REVIEW INVITATION"
         title="评审邀请"
-        :description="demoEnabled ? '确认专业匹配、截止时间、评阅费和回避声明后决定是否接单；拒绝需选择原因并等待平台改派。' : '确认专业匹配与回避声明后决定是否接单；拒绝需选择原因并等待平台改派。'"
+        description="确认专业匹配、截止时间、评阅费和回避声明后决定是否接单；拒绝需选择原因并等待平台改派。"
       />
-      <BlindRail
+      <header v-else class="work-tools">
+        <h1>评审邀请</h1>
+        <RouterLink v-if="task" class="work-link" to="/expert/tasks">返回任务列表</RouterLink>
+      </header>
+      <BlindRail v-if="demoEnabled"
         audience="匿名概要、任务规则与本人回避声明"
         hidden-from="接单前不开放论文正文；始终不展示学生与导师身份"
         stage="接审确认"
       />
 
-      <p v-if="error" class="invite-page__error" role="alert">{{ error }}</p>
+      <p v-if="error" class="invite-page__error" role="alert">{{ error }} · <RouterLink to="/expert/tasks">返回任务列表</RouterLink></p>
       <p v-else-if="loading" class="invite-page__loading">正在加载邀请信息…</p>
       <p v-else-if="!task" class="invite-page__empty">
         当前没有待处理的评审邀请。可前往
@@ -256,15 +211,22 @@ async function confirmReject() {
             <dt>匹配说明</dt>
             <dd>{{ task.matchNote }}</dd>
           </div>
-          <div v-if="demoEnabled || task.acceptBy">
+          <div>
             <dt>接单截止{{ demoEnabled ? '' : '（北京时间）' }}</dt>
-            <dd><time>{{ task.acceptBy }}</time>{{ !demoEnabled && task.overdue ? ' · 已逾期' : '' }}</dd>
+            <dd>
+              <time v-if="task.acceptBy">{{ task.acceptBy }}</time><template v-else>未设置接单期限</template>
+              <span v-if="!demoEnabled && task.overdue" class="overdue">已逾期，仍可接单</span>
+            </dd>
           </div>
           <div v-if="demoEnabled">
             <dt>评阅截止</dt>
             <dd><time>{{ task.dueAt }}</time></dd>
           </div>
-          <div v-if="demoEnabled">
+          <div v-else>
+            <dt>评阅期限</dt>
+            <dd>{{ reviewPeriod(task.reviewDays) }}</dd>
+          </div>
+          <div v-if="demoEnabled && task.fee != null">
             <dt>评审费用</dt>
             <dd>
               <strong>¥ {{ task.fee.toFixed(2) }}</strong>
@@ -277,16 +239,13 @@ async function confirmReject() {
           </div>
         </dl>
 
-        <label class="invite-sheet__disclosure">
-          <input type="checkbox" checked disabled />
-          我确认不存在应回避的合作、亲属或利益关系，并遵守双盲评阅约定。
-        </label>
+        <p class="invite-sheet__disclosure">接受即确认不存在应回避的合作、亲属或利益关系，并遵守双盲评阅约定。</p>
 
-        <p class="invite-sheet__hint">
+        <p v-if="demoEnabled" class="invite-sheet__hint">
           接受任务前不开放论文正文，接受后可进入在线评阅工作台查看匿名论文材料。
         </p>
+        <p v-else class="invite-sheet__hint">接单后可阅读匿名稿，学生和导师身份始终隐藏。</p>
 
-        <p v-if="acceptError" class="invite-sheet__error" role="alert">{{ acceptError }}</p>
 
         <footer>
           <button
@@ -301,7 +260,7 @@ async function confirmReject() {
             class="invite-sheet__primary"
             type="button"
             data-action="accept-task"
-            @click="requestAccept"
+            @click="acceptOpen = true"
           >
             接受任务并开始评阅
           </button>
@@ -310,44 +269,9 @@ async function confirmReject() {
     </div>
 
     <template #modal>
-      <div v-if="acceptOpen && task" class="dialog-backdrop">
-        <section
-          ref="acceptDialog"
-          class="action-dialog"
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="accept-dialog-title"
-          @keydown="handleAcceptKeydown"
-        >
-          <h2 id="accept-dialog-title">确认接受评审任务？</h2>
-          <p>
-            接受后视同同意双盲评阅约定与回避声明：仅可见匿名版论文材料，不得向任何第三方披露评审内容，也不得联系论文作者。
-          </p>
-          <p>
-            任务 <strong>{{ task.anonymousId }}</strong>
-            <template v-if="demoEnabled"> · 评阅截止 <time>{{ task.dueAt }}</time> · 费用 <strong>¥ {{ task.fee.toFixed(2) }}</strong></template>
-          </p>
-          <p v-if="acceptError" class="action-dialog__error" role="alert">{{ acceptError }}</p>
-          <footer>
-            <button
-              type="button"
-              data-action="cancel-accept"
-              :disabled="acceptPending"
-              @click="cancelAccept"
-            >
-              取消
-            </button>
-            <button
-              type="button"
-              data-action="confirm-accept-task"
-              :disabled="acceptPending"
-              @click="confirmAccept"
-            >
-              {{ acceptPending ? '正在接受…' : '确认接受并进入评阅' }}
-            </button>
-          </footer>
-        </section>
-      </div>
+      <AcceptTaskDialog v-if="acceptOpen && task" :key="task.id" :task="task"
+        @cancel="acceptOpen = false" @unavailable="unavailable"
+        @accepted="router.push(demoEnabled ? '/expert/review' : { path: '/expert/review', query: { task_id: $event } })" />
 
       <div v-if="rejectOpen" class="dialog-backdrop">
         <section
@@ -359,6 +283,7 @@ async function confirmReject() {
           @keydown="handleRejectKeydown"
         >
           <h2 id="reject-dialog-title">拒绝该评审邀请？</h2>
+          <p v-if="task">{{ task.anonymousId }} · {{ task.anonymousTitle }}</p>
           <p>拒绝后该任务将退回平台重新派单。为避免影响评审进度，请选择拒绝原因。</p>
           <label>
             <span>拒绝原因（必选）</span>
@@ -408,6 +333,18 @@ async function confirmReject() {
   min-width: 0;
   gap: 1rem;
 }
+
+.live { max-width: 56rem; margin-inline: auto; gap: .85rem; }
+.live .invite-sheet { min-width: 0; border-radius: .5rem; overflow-wrap: anywhere; }
+.live .invite-sheet dt, .live .invite-sheet dd, .live .invite-sheet__disclosure,
+.live .invite-sheet__hint, .live .invite-sheet footer button, .live .invite-page__empty, .live .invite-page__error {
+  font-size: .875rem;
+  line-height: 1.55;
+}
+.live .invite-sheet dt { color: #52677f; }
+.live .invite-sheet dl div:first-child dd { font-size: 1rem; color: #192d43; font-weight: 600; }
+.live .invite-sheet__head mark { font-size: .8rem; }
+.live .overdue { display: inline-block; color: #99500b; margin-inline-start: .45rem; }
 
 .invite-page__error {
   margin: 0;
@@ -508,12 +445,6 @@ async function confirmReject() {
   color: #586874;
   font-size: 0.7rem;
   line-height: 1.6;
-}
-
-.invite-sheet__error {
-  margin: 0.6rem 0 0;
-  color: #b03232;
-  font-size: 0.7rem;
 }
 
 .invite-sheet footer {
@@ -631,12 +562,6 @@ async function confirmReject() {
   cursor: pointer;
 }
 
-.action-dialog button[data-action='confirm-accept-task'] {
-  border-color: #1b4f8a;
-  background: #1b4f8a;
-  color: #fff;
-}
-
 .action-dialog button[data-action='confirm-reject-task'] {
   border-color: #b03232;
   background: #b03232;
@@ -651,6 +576,8 @@ async function confirmReject() {
 }
 
 @media (max-width: 640px) {
+  .live .invite-sheet { padding: 1rem; }
+  .live .invite-sheet dl { margin-top: .4rem; }
   .invite-sheet dl div {
     grid-template-columns: 1fr;
     gap: 0.2rem;

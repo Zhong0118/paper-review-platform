@@ -33,6 +33,7 @@ def apply_thesis_scope(query, scope: str = 'all', as_of: datetime | None = None)
 class TimeScopeRequest:
     scope: str
     as_of: datetime
+    lower: datetime | None
 
 
 def time_scope_request(response: Response, time_scope: str = 'all') -> TimeScopeRequest:
@@ -41,4 +42,4 @@ def time_scope_request(response: Response, time_scope: str = 'all') -> TimeScope
     response.headers['X-Time-Scope'] = time_scope
     response.headers['X-Time-From'] = lower.isoformat() if lower else ''
     response.headers['X-As-Of'] = upper.isoformat()
-    return TimeScopeRequest(time_scope, as_of)
+    return TimeScopeRequest(time_scope, as_of, lower)

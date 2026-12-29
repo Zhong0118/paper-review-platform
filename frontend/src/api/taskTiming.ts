@@ -11,6 +11,9 @@ export function beijingTime(iso?: string | null) {
     ? new Date(iso).toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai', hour12: false })
     : ''
 }
+export function reviewPeriod(days?: number) {
+  return days ? `接单后 ${days} 个自然日` : '未设置评阅期限'
+}
 export function deadlineLabel(status: string, clock?: TaskDeadline) {
   if (status !== 'INVITED' && status !== 'IN_REVIEW') return ''
   const invited = status === 'INVITED',
@@ -25,6 +28,8 @@ export function deadlineLabel(status: string, clock?: TaskDeadline) {
 export interface ExtensionRecord {
   id: string
   task_id: string
+  title?: string | null
+  can_approve?: boolean
   status: 'PENDING' | 'APPROVED' | 'REJECTED'
   actionable: boolean
   requested_at: string

@@ -38,7 +38,7 @@
 - 历史发布：仅在当前单专家结果、summary和论文版本一致时确定性回填快照；有歧义则整次迁移失败并列出内部ID，不输出正文。初次发布与更正发布均使用同一快照生成函数。
 - POST `/api/v1/expert-tasks/{id}/corrections` `{base_result_id,base_revision_id,reason}`；GET同路径；POST `/corrections/{id}:cancel` `{version}`。
 - GET `/api/v1/platform-review/corrections`；POST `/{id}:decide` `{version,decision:APPROVE|REJECT,reason}`。
-- PUT `/api/v1/expert-corrections/{id}/draft` `{version,payload}`；POST `/{id}:submit` `{version,payload}`。
+- PUT `/api/v1/expert-corrections/{id}/draft` 传 `{version,payload}`。POST `/api/v1/expert-corrections/{id}:submit` 传版本、完整评阅载荷和需要的检查回执。草稿允许未填分值，提交时按[原轮次六维规则](2026-09-28-t08-fixed-review-rules-design.md#评分草稿与最终提交)校验。
 - GET `/api/v1/school-review/corrections`；POST `/{id}:activate`或`:reject` `{version,reason}`。只允许本校当前有效轮次。
 - 所有命令有Idempotency-Key；摘要包含完整payload、版本、动作。相同键相同载荷返回原结果，不同载荷409；过期版本409，无权限/不可见对象404。
 
@@ -48,6 +48,9 @@
 更新0020以后真实head上的迁移，以及新表的恢复导出/导入与角色清单。历史状态迁移测试需用固定旧结构夹具，不能调用依赖新表的业务服务。
 
 ## 可验收结果
+
+- 论文终止、轮次取消或脱离当前稿件后，更正记录只供按权限查阅，不再计入批次收尾、平台审批或专家待办。保留原决定与有效发布历史。
+- 学校并发办理更正收到 409 时，清除失效理由并重新读取同篇队列、结果和更正记录。学生论文列表只增加已发布版号及更正是否在办，不披露申请、理由或未生效的评分。
 - 70分原发布→更正草稿90分→提交→学校确认前仍70分；确认后90分，旧70分可追溯。
 - 未发布期间有未结申请不能发布；拒绝/取消解锁发布且旧内容不变。
 - 并发两次申请仅一条开放记录；并发激活/重复请求仅一个新发布版本；同一键换payload409。

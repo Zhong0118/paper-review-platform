@@ -1,4 +1,5 @@
 import { httpApi } from './request'
+import type { ReviewBatch } from './schoolOperations'
 
 export interface LoginUser {
   id: string
@@ -21,6 +22,10 @@ export function loginWithPassword(username: string, password: string) {
   return httpApi.post<LoginResult>('/auth/login', { username, password })
 }
 
+export function refreshSession(refreshToken: string) {
+  return httpApi.post<LoginResult>('/auth/refresh', { refresh_token: refreshToken })
+}
+
 export function logoutSession(refreshToken: string) {
   return httpApi.post('/auth/logout', { refresh_token: refreshToken })
 }
@@ -31,14 +36,17 @@ export function fetchMe() {
 
 export interface Eligibility {
   eligible: boolean
-  status: string
+  status: 'ELIGIBLE' | 'SUSPENDED' | 'UNASSIGNED'
   student_no: string
   student_name: string
   supervisor_name: string | null
   degree_type: string | null
   tenant_name: string
   college_name: string
-  batch_id: string
+  batch_id: string | null
+  batch_code?: string | null
+  active_thesis_id: string | null
+  batch_status: ReviewBatch['status'] | null
   batch_name: string
   deadline: string
 }

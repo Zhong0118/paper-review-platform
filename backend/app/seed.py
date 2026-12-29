@@ -16,27 +16,11 @@ from app.modules.user.models import (
     User,
     UserRoleAssignment,
 )
-
-ROLE_DEFS = [
-    ("system_admin", "系统管理员", True),
-    ("school_reviewer", "学校审核人员", False),
-    ("platform_reviewer", "百杰审核人员", True),
-    ("student", "学生", False),
-    ("supervisor", "导师", False),
-    ("expert", "专家", True),
-]
+from app.modules.user.role_service import ensure_roles
 
 
 async def _role(session: AsyncSession, code: str) -> Role:
     return (await session.execute(select(Role).where(Role.code == code))).scalar_one()
-
-
-async def _ensure_roles(session: AsyncSession) -> None:
-    existing = {r.code for r in (await session.execute(select(Role))).scalars()}
-    for code, name, is_platform in ROLE_DEFS:
-        if code not in existing:
-            session.add(Role(id=uuid4(), code=code, name=name, is_platform=is_platform))
-    await session.flush()
 
 
 async def _user(session: AsyncSession, username: str, display_name: str, password: str) -> User:
@@ -77,7 +61,7 @@ async def seed_database(session: AsyncSession) -> None:
     settings = get_settings()
     password = settings.seed_password
     now = datetime.now(timezone.utc)
-    await _ensure_roles(session)
+    await ensure_roles(session)
 
     demo = await _tenant(session, "demo-univ", "演示大学")
     other = await _tenant(session, "other-univ", "对照大学")

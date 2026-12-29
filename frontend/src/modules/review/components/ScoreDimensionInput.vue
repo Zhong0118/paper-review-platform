@@ -1,29 +1,27 @@
 <script setup lang="ts">
 import { computed } from 'vue'
-import type { ReviewDimensionKey } from '@/demo/types'
+import { scoreInputError, type ReviewDimensionKey } from '../scoring'
 
 const props = defineProps<{
-  /** 维度 key：与 REVIEW_SCORE_TEMPLATE 一一对应（组件不再反向按 label 查找）。 */
   dimensionKey: ReviewDimensionKey
   label: string
   max: number
   guide: string
-  modelValue: number
+  modelValue: number | null
   evaluation?: string
   locked: boolean
 }>()
 const emit = defineEmits<{
-  'update:modelValue': [value: number]
+  'update:modelValue': [value: number | null]
   'update:evaluation': [value: string]
 }>()
 
 const guideId = computed(() => `dimension-guide-${props.dimensionKey}`)
-const hasError = computed(() => {
-  const value = props.modelValue
-  if (!Number.isFinite(value)) return true
-  return value < 0 || value > props.max
-})
-const errorMessage = computed(() => `分值应在 0–${props.max} 之间（满分 ${props.max}）。`)
+const errorMessage = computed(() => props.modelValue == null ? '' : scoreInputError(props.modelValue, props.max))
+function updateScore(event: Event) {
+  const input = event.target as HTMLInputElement
+  emit('update:modelValue', input.value === '' ? null : input.valueAsNumber)
+}
 </script>
 
 <template>
@@ -37,29 +35,30 @@ const errorMessage = computed(() => `分值应在 0–${props.max} 之间（满�
         <input
           type="number"
           min="0"
+          step="1"
+          required
+          placeholder="待填"
+          :aria-invalid="!!errorMessage"
           :max="max"
           :name="dimensionKey"
           :value="modelValue"
           :disabled="locked"
-          :aria-describedby="guideId"
-          @input="
-            emit('update:modelValue', Number(($event.target as HTMLInputElement).value))
-          "
+          :aria-describedby="guide ? guideId : undefined"
+          @input="updateScore"
         />
       </label>
-      <p v-if="hasError" class="dimension__error" data-score-error role="alert">
+      <p v-if="errorMessage" class="dimension__error" data-score-error role="alert">
         {{ errorMessage }}
       </p>
     </div>
-    <p class="dimension__guide" :id="guideId" data-dimension-guide>{{ guide }}</p>
+    <p v-if="guide" class="dimension__guide" :id="guideId" data-dimension-guide>{{ guide }}</p>
     <label class="dimension__evaluation">
-      <span>可选评价</span>
+      <span>评语（选填）</span>
       <textarea
         rows="2"
         :name="`evaluations.${dimensionKey}`"
         :value="evaluation ?? ''"
         :disabled="locked"
-        placeholder="（选填）针对该维度的具体评语"
         @input="
           emit('update:evaluation', ($event.target as HTMLTextAreaElement).value)
         "
@@ -71,7 +70,8 @@ const errorMessage = computed(() => `分值应在 0–${props.max} 之间（满�
 <style scoped>
 .dimension {
   display: grid;
-  grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr);
+  min-width: 0;
+  grid-template-columns: clamp(4rem, 24%, 5rem) minmax(0, 1fr);
   gap: 0.45rem 0.75rem;
   margin: 0;
   padding: 0.6rem 0.75rem;
@@ -80,18 +80,20 @@ const errorMessage = computed(() => `分值应在 0–${props.max} 之间（满�
   background: #fbfcfe;
 }
 
+.dimension:focus-within { border-color: var(--color-primary); }
+.dimension__score, .dimension__evaluation, .dimension input, .dimension textarea { min-width: 0; }
 .dimension legend {
   grid-column: 1 / -1;
   padding: 0 0.25rem;
   color: #344652;
-  font-size: 0.75rem;
+  font-size: .875rem;
   font-weight: 700;
 }
 
 .dimension legend small {
   margin-left: 0.35rem;
-  color: #84909a;
-  font-size: 0.62rem;
+  color: #596875;
+  font-size: .75rem;
   font-weight: 400;
 }
 
@@ -103,13 +105,14 @@ const errorMessage = computed(() => `分值应在 0–${props.max} 之间（满�
 .dimension__score-label,
 .dimension__evaluation {
   display: grid;
+  grid-template-rows: auto 1fr;
   gap: 0.25rem;
 }
 
 .dimension__score-label span,
 .dimension__evaluation span {
-  color: #71808c;
-  font-size: 0.64rem;
+  color: #53636f;
+  font-size: .75rem;
 }
 
 .dimension input {
@@ -130,7 +133,7 @@ const errorMessage = computed(() => `分值应在 0–${props.max} 之间（满�
   background: #fff;
   resize: vertical;
   line-height: 1.6;
-  font-size: 0.7rem;
+  font-size: .8125rem;
 }
 
 .dimension__guide {
@@ -143,6 +146,6 @@ const errorMessage = computed(() => `分值应在 0–${props.max} 之间（满�
 .dimension__error {
   margin: 0;
   color: #b03232;
-  font-size: 0.64rem;
+  font-size: .75rem;
 }
 </style>

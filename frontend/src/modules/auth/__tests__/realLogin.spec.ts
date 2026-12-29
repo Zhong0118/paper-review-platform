@@ -31,15 +31,42 @@ describe('real login', () => {
     sessionStorage.clear()
   })
 
-  it('logs in with password API and stores session', async () => {
+  it('explains who can help each role without requesting credentials or signing in', async () => {
+    const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/', component: LoginPage }] })
+    const pinia = createPinia()
+    const login = vi.spyOn(useAuthStore(pinia), 'loginWithPassword')
+    const wrapper = mount(LoginPage, { props: { demoMode: false }, global: { plugins: [pinia, router] } })
+    const help = wrapper.get('details')
+    expect(help.attributes('open')).toBeUndefined()
+    await help.get('summary').trigger('click')
+    expect(help.attributes('open')).toBeDefined()
+    expect(help.text()).toContain('学生、导师联系本校审核员')
+    expect(help.text()).toContain('学校审核员联系系统管理员')
+    expect(help.text()).toContain('专家联系平台运营人员')
+    expect(help.text()).toContain('平台运营人员和系统管理员联系运维负责人')
+    expect(help.text()).toContain('不要发送密码')
+    expect(help.find('input, form').exists()).toBe(false)
+    expect(login).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ['', '/student/dashboard'],
+    ['/student/results?thesisId=a', '/student/results?thesisId=a'],
+    ['/school/results', '/student/dashboard'],
+    ['/notifications', '/student/dashboard'],
+    ['//example.invalid', '/student/dashboard'],
+  ])('logs in and returns only to authorized live destinations (%s)', async (redirect, expected) => {
     const router = createRouter({
       history: createMemoryHistory(),
       routes: [
         { path: '/', component: { template: '<div />' } },
+        { path: '/student/results', component: { template: '<div />' }, meta: { roleCodes: ['student'], layout: 'portal', pageId: 'PAGE-012' } },
+        { path: '/school/results', component: { template: '<div />' }, meta: { roleCodes: ['school_reviewer'], layout: 'portal', pageId: 'PAGE-011' } },
+        { path: '/notifications', component: { template: '<div />' }, meta: { roleCodes: ['student'], demoOnly: true, layout: 'portal', pageId: 'PAGE-015' } },
         { path: '/student/dashboard', component: { template: '<div>dashboard</div>' } },
       ],
     })
-    await router.push('/')
+    await router.push({ path: '/', query: { redirect } })
     await router.isReady()
     const pinia = createPinia()
     setActivePinia(pinia)
@@ -55,6 +82,6 @@ describe('real login', () => {
 
     expect(useAuthStore().user?.role).toBe('student')
     expect(sessionStorage.getItem('pr.access_token')).toBe('access-token')
-    expect(router.currentRoute.value.path).toBe('/student/dashboard')
+    expect(router.currentRoute.value.fullPath).toBe(expected)
   })
 })

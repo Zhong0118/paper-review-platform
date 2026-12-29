@@ -55,10 +55,13 @@ async def test_shared_creation_window_across_roles_and_unfiltered_detail(scenari
                     ('student.lin','school.wang','expert.zhou','platform.chen','supervisor.zhao','other.student')}
                 endpoints=[('/api/v1/theses','student.lin','id',runtime.thesis_id),
                     ('/api/v1/school-review/theses','school.wang','id',runtime.thesis_id),
+                    ('/api/v1/school-review/preparation-queue','school.wang','id',runtime.thesis_id),
                     ('/api/v1/school-review/progress','school.wang','thesis_id',runtime.thesis_id),
                     ('/api/v1/expert/tasks','expert.zhou','id',runtime.task_id)]
                 endpoints.append(('/api/v1/platform-review/dispatch-queue','platform.chen','thesis_id',runtime.thesis_id)
                     if scenario=='accepted' else ('/api/v1/supervisor/theses/published','supervisor.zhao','id',runtime.thesis_id))
+                if scenario == 'published':
+                    endpoints.append(('/api/v1/school-review/result-queue','school.wang','id',runtime.thesis_id))
                 for created, included in [(lower-timedelta(microseconds=1),False),(lower,True),(now,True),(now+timedelta(microseconds=1),False)]:
                     with engine.begin() as conn:
                         conn.execute(text('UPDATE theses SET created_at=:created,updated_at=:updated WHERE id=:id'),{'created':created,'updated':now,'id':runtime.thesis_id})
@@ -69,6 +72,11 @@ async def test_shared_creation_window_across_roles_and_unfiltered_detail(scenari
                             assert response.headers['X-Time-Scope']==scope
                             assert response.headers['X-As-Of']==now.isoformat()
                             assert response.headers['X-Time-From']==(lower.isoformat() if scope=='past_year' else '')
+                            if scope == 'past_year' and path.endswith(('/progress', '/result-queue')):
+                                expected = int(created < lower and scenario == 'accepted')
+                                assert response.headers.get('X-Earlier-Pending') == str(expected)
+                            else:
+                                assert 'X-Earlier-Pending' not in response.headers
                             data=response.json()['data']
                             rows=data['items'] if path.endswith('/progress') else data
                             assert (identity in {row[key] for row in rows})==(scope=='all' or included),(path,scope,created)
@@ -93,8 +101,7 @@ async def test_shared_creation_window_across_roles_and_unfiltered_detail(scenari
 async def test_all_keeps_owned_rejected_tasks_and_past_year_uses_their_thesis_date():
     from httpx import ASGITransport, AsyncClient
     from scripts.acceptance_server import acceptance_environment
-    from tests.helpers import auth, login, ready_thesis
-    from tests.test_dispatch import expert_id
+    from tests.helpers import assignment_payload, auth, login, ready_thesis
     from types import SimpleNamespace
     async with acceptance_environment('empty') as runtime:
         async with AsyncClient(transport=ASGITransport(app=runtime.app),base_url='http://test') as client:
@@ -103,8 +110,8 @@ async def test_all_keeps_owned_rejected_tasks_and_past_year_uses_their_thesis_da
             expert=await login(client,'expert.zhou',runtime.seed_password)
             confirmed=await client.post(f"/api/v1/school-review/theses/{thesis['id']}:confirm-dispatch",headers=auth(school),json={'version':thesis['version']})
             assert confirmed.status_code==200,confirmed.text
-            identity=await expert_id(client,platform,thesis['id'],'zhou')
-            assigned=await client.post(f"/api/v1/platform-review/theses/{thesis['id']}:assign",headers=auth(platform),json={'expert_id':identity})
+            candidate=await assignment_payload(client,platform,thesis['id'],'expert.zhou')
+            assigned=await client.post(f"/api/v1/platform-review/theses/{thesis['id']}:assign",headers=auth(platform),json=candidate)
             assert assigned.status_code==200,assigned.text
             task=assigned.json()['data']['task']['id']
             rejected=await client.post(f'/api/v1/expert/tasks/{task}:reject',headers=auth(expert),json={'reason':'本次虚构测试无法接单'})

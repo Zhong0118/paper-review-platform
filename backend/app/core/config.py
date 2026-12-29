@@ -1,10 +1,11 @@
 from functools import lru_cache
 from pathlib import Path
 from typing import Literal
-from urllib.parse import urlparse
 
 from pydantic import Field, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+from sqlalchemy.engine import make_url
+from sqlalchemy.exc import ArgumentError
 
 BACKEND_DIR = Path(__file__).resolve().parents[2]
 REPO_ROOT = BACKEND_DIR.parent
@@ -36,12 +37,17 @@ class Settings(BaseSettings):
     @model_validator(mode="after")
     def require_production_database_roles(self):
         if self.app_env == "production":
-            urls = (self.migration_database_url, self.business_database_url, self.auth_database_url)
-            if not all(urls):
-                raise ValueError("production requires migration, business and auth database URLs")
-            usernames = [urlparse(url).username for url in urls]
-            if None in usernames or len(set(usernames)) != 3:
-                raise ValueError("production database URLs require three distinct login roles")
+            if not self.business_database_url or not self.auth_database_url:
+                raise ValueError("production requires business and auth database URLs")
+            urls = [self.business_database_url, self.auth_database_url]
+            if self.migration_database_url is not None:
+                urls.append(self.migration_database_url)
+            try:
+                usernames = [make_url(url).username for url in urls]
+            except (ArgumentError, ValueError):
+                raise ValueError("invalid production database URL") from None
+            if not all(usernames) or len(set(usernames)) != len(urls):
+                raise ValueError("production database URLs require distinct login roles")
             if (self.jwt_secret == type(self).model_fields['jwt_secret'].default
                     or not self.jwt_secret.strip()
                     or len(self.jwt_secret.encode('utf-8')) < 32):
@@ -49,6 +55,8 @@ class Settings(BaseSettings):
             if (self.seed_password == type(self).model_fields['seed_password'].default
                     or not self.seed_password.strip()):
                 raise ValueError("production SEED_PASSWORD must not be default or blank")
+            if not self.storage_root.is_absolute():
+                raise ValueError("production STORAGE_ROOT must be an absolute path")
         return self
 
 

@@ -5,7 +5,17 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_asyn
 from app.core.config import get_settings
 
 settings = get_settings()
-engine = create_async_engine(settings.business_database_url or settings.database_url, pool_pre_ping=True)
+
+
+def create_business_engine(url: str, *, schema: str | None = None):
+    # Short RLS-protected file queries can spend longer compiling than executing.
+    server_settings = {"jit": "off"}
+    if schema:
+        server_settings["search_path"] = schema
+    return create_async_engine(url, pool_pre_ping=True, connect_args={"server_settings": server_settings})
+
+
+engine = create_business_engine(settings.business_database_url or settings.database_url)
 SessionLocal = async_sessionmaker(engine, expire_on_commit=False, class_=AsyncSession)
 auth_engine = create_async_engine(settings.auth_database_url or settings.database_url, pool_pre_ping=True)
 AuthSessionLocal = async_sessionmaker(auth_engine, expire_on_commit=False, class_=AsyncSession)

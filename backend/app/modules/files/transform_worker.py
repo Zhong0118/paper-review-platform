@@ -5,7 +5,7 @@ from io import BytesIO
 from pathlib import Path
 
 from pypdf import PdfReader, PdfWriter
-from pypdf.generic import ArrayObject, DictionaryObject, IndirectObject, NameObject, StreamObject
+from pypdf.generic import ArrayObject, ByteStringObject, ContentStream, DictionaryObject, IndirectObject, NameObject, StreamObject
 
 FORBIDDEN = {'/OpenAction', '/AA', '/JS', '/JavaScript', '/EmbeddedFiles', '/EF',
              '/AcroForm', '/XFA', '/RichMedia', '/Launch', '/SubmitForm', '/GoToR',
@@ -45,8 +45,93 @@ class _BoundedOutput(BytesIO):
         return super().write(data)
 
 
+def _redaction_plan(entries, count):
+    if len(entries) > 50:
+        raise ValueError('too many selections')
+    by_page = {}
+    for entry in entries:
+        number, term = entry['page'], entry['term']
+        if (type(number) is not int or not 1 <= number <= count or not isinstance(term, str)
+                or not term.strip() or len(term) > 64 or not term.isprintable()):
+            raise ValueError('invalid selection')
+        by_page.setdefault(number, set()).add(term)
+    return by_page
+
+
+def _mask(text, terms):
+    # Mark the union of overlapping occurrences before replacing any character.
+    marked = bytearray(len(text))
+    for term in terms:
+        start = 0
+        while (pos := text.find(term, start)) >= 0:
+            marked[pos:pos + len(term)] = b'\x01' * len(term)
+            start = pos + 1
+    if not any(marked):
+        return text
+    return ''.join(('*' if c.isascii() else '＊') if hit else c for c, hit in zip(text, marked))
+
+
+def _codec(font):
+    # A custom glyph index is not a character code, even with a readable ToUnicode map.
+    if '/ToUnicode' in font:
+        return None
+    encoding = font.get('/Encoding')
+    if font.get('/Subtype') == '/Type0':
+        return {'/UniGB-UCS2-H': 'utf-16-be', '/UniGB-UTF16-H': 'utf-16-be',
+                '/GB-EUC-H': 'gbk', '/GBK-EUC-H': 'gbk', '/GBK2K-H': 'gb18030'}.get(encoding)
+    if font.get('/Subtype') in ('/Type1', '/TrueType') and encoding == '/WinAnsiEncoding':
+        return 'cp1252'
+    return None
+
+
+def _redact(page, terms, writer):
+    resources = page['/Resources']
+    if resources.get('/XObject') or '/Contents' not in page:
+        raise ValueError('cannot verify image or form content')
+    before = page.extract_text()
+    if any(term not in before for term in terms):
+        raise ValueError('target missing')
+    expected = _mask(before, terms)
+    if any(term in expected for term in terms):
+        raise ValueError('ambiguous replacement')
+
+    # Preserve literal glyph bytes, including strings that look like PDFDocEncoding.
+    stream = ContentStream(page['/Contents'], page.pdf, 'bytes')
+    codec, stack = None, []
+    for args, op in stream.operations:
+        if op == b'q':
+            stack.append(codec)
+        elif op == b'Q':
+            codec = stack.pop()
+        elif op == b'Tf':
+            codec = _codec(resources['/Font'][args[0]])
+        elif op == b'gs' and '/Font' in resources['/ExtGState'][args[0]]:
+            codec = None
+        elif op == b'INLINE IMAGE' or (op in (b'BDC', b'DP') and '/ActualText' in args[-1]):
+            raise ValueError('cannot verify alternate content')
+        elif codec and op in (b'Tj', b'TJ', b"'", b'"'):
+            parts = args[0] if op == b'TJ' else args
+            # Preserve TJ positioning numbers and glyph boundaries when kerning splits a word.
+            chunks = [(i, value.decode(codec)) for i, value in enumerate(parts) if isinstance(value, bytes)]
+            text = ''.join(value for _, value in chunks)
+            masked = _mask(text, terms)
+            if masked == text:
+                continue
+            offset = 0
+            for i, value in chunks:
+                parts[i] = ByteStringObject(masked[offset:offset + len(value)].encode(codec))
+                offset += len(value)
+
+    # Never copy the old stream into the writer, even as an unreferenced object.
+    target = writer.add_page(page, excluded_keys=['/Contents', '/Metadata', '/PieceInfo'])
+    if len(stream.get_data()) > 2 * 1024 * 1024:
+        raise ValueError('rewritten page too complex')
+    target.replace_contents(stream.flate_encode())
+    return expected
+
+
 def transform(inputs, operation, plans, max_bytes):
-    if (operation not in {'MERGE', 'EXTRACT', 'DELETE_PAGES'} or not 1 <= len(inputs) <= 10
+    if (operation not in {'MERGE', 'EXTRACT', 'DELETE_PAGES', 'REDACT'} or not 1 <= len(inputs) <= 10
             or len(inputs) != len(plans) or sum(map(len, inputs)) > max_bytes
             or operation != 'MERGE' and len(inputs) != 1):
         raise ValueError('invalid conversion plan')
@@ -54,6 +139,7 @@ def transform(inputs, operation, plans, max_bytes):
         writer = PdfWriter()
         writer.metadata = None
         total = 0
+        expected = {}
         for raw, pages in zip(inputs, plans, strict=True):
             reader = PdfReader(BytesIO(raw), strict=True)
             if reader.is_encrypted:
@@ -62,6 +148,10 @@ def transform(inputs, operation, plans, max_bytes):
             count = len(reader.pages)
             if not 1 <= count <= 1000 or not pages or len(pages) > 1000:
                 raise ValueError('invalid page count')
+            selections = {}
+            if operation == 'REDACT':
+                selections = _redaction_plan(pages, count)
+                pages = range(1, count + 1)
             if any(type(p) is not int or not 1 <= p <= count for p in pages) or len(set(pages)) != len(pages):
                 raise ValueError('invalid page selection')
             chosen = [p for p in range(1, count + 1) if p not in pages] if operation == 'DELETE_PAGES' else pages
@@ -73,9 +163,17 @@ def transform(inputs, operation, plans, max_bytes):
                 content = page.get_contents()
                 if content is not None and len(content.get_data()) > 2 * 1024 * 1024:
                     raise ValueError('page too complex')
-                writer.add_page(page, excluded_keys=['/Metadata', '/PieceInfo'])
+                if p in selections:
+                    expected[p] = _redact(page, selections[p], writer)
+                else:
+                    writer.add_page(page, excluded_keys=['/Metadata', '/PieceInfo'])
         output = _BoundedOutput(max_bytes)
         writer.write(output)
+        if expected:
+            result = PdfReader(output, strict=True)
+            for number, text in expected.items():
+                if result.pages[number - 1].extract_text() != text:
+                    raise ValueError('incomplete or inaccurate replacement')
         return output.getvalue()
     except Exception as exc:
         raise ValueError('unsupported PDF or page selection') from exc

@@ -1,13 +1,22 @@
 from datetime import datetime
 from uuid import UUID
 
-from sqlalchemy import DateTime, ForeignKey, ForeignKeyConstraint, Integer, SmallInteger, String, Text, UniqueConstraint
+from sqlalchemy import Boolean, DateTime, ForeignKey, ForeignKeyConstraint, Integer, SmallInteger, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column
 from sqlalchemy.dialects.postgresql import JSONB
 from app.modules.review.rules import pilot_rule_snapshot
 
 from app.db.base import Base
 from app.db.mixins import BaseModel
+
+
+class DispatchMatchingRule(Base):
+    __tablename__ = "dispatch_matching_rules"
+
+    discipline_code: Mapped[str] = mapped_column(ForeignKey("discipline_catalog.code"), primary_key=True)
+    wait_minutes: Mapped[int] = mapped_column(SmallInteger)
+    require_match: Mapped[bool] = mapped_column(Boolean)
+    version: Mapped[int] = mapped_column(Integer)
 
 
 class ReviewRound(BaseModel):

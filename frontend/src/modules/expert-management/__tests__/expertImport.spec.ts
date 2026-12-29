@@ -17,6 +17,7 @@ beforeEach(() => {
 })
 it('offers controlled import and distinguishes unknown from false', async () => {
   const w = await page()
+  await w.get('[data-expert-id] [aria-expanded]').trigger('click')
   expect(w.text()).toContain('人工维护'); expect(w.text()).toContain('博导：未知'); expect(w.text()).toContain('硕导：否')
   await w.get('[data-action="import-experts"]').trigger('click'); expect(w.get('[role="dialog"]').text()).toContain('仅更新已有专家')
 })
@@ -49,6 +50,7 @@ it('sends exact three-state filters and retains null in manual editing', async (
   const w = await page(); await w.get('[data-filter="doctoral_supervisor"]').setValue('unknown')
   await w.get('form').trigger('submit'); await flushPromises()
   expect(api.listExperts).toHaveBeenLastCalledWith(expect.objectContaining({ doctoral_supervisor: 'unknown' }))
+  await w.get('[data-expert-id] [aria-expanded]').trigger('click')
   await w.findAll('button').find(b => b.text() === '编辑资料')!.trigger('click')
   await w.get('[data-action="save-expert"]').trigger('click'); await flushPromises()
   expect(api.updateExpert).toHaveBeenCalledWith('expert-1', expect.objectContaining({ doctoral_supervisor: null, masters_supervisor: false, version: 1 }))

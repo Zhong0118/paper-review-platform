@@ -14,11 +14,11 @@ from app.modules.audit import service as audit
 from app.modules.expert.import_models import ExpertImportPreview
 from app.modules.expert.models import Expert
 from app.modules.expert.schema import ProfileFields
-from app.modules.expert.service import PROFILE_FIELDS, provinces
+from app.modules.expert.service import CSV_PROFILE_FIELDS, SECONDARY_CONFLICT, linked_disciplines, provinces
 from app.modules.tenant.models import DisciplineCatalog
 from app.modules.user.models import User
 
-COLUMNS = ('username',*PROFILE_FIELDS)
+COLUMNS = ('username',*CSV_PROFILE_FIELDS)
 MAX_BYTES = 1024*1024
 
 
@@ -47,7 +47,7 @@ def parse_csv(raw):
 def profile(row):
     if any(value.lstrip().startswith(('=','+','@')) for value in row.values()):
         raise ValueError('单元格不能以 =、+、@ 开头')
-    fields={name:row[name].strip() for name in PROFILE_FIELDS}
+    fields={name:row[name].strip() for name in CSV_PROFILE_FIELDS}
     for name in ('doctoral_supervisor','masters_supervisor'):
         if fields[name] not in ('true','false',''): raise ValueError('导师资格只能填写true、false或留空')
         fields[name]={'true':True,'false':False,'':None}[fields[name]]
@@ -77,11 +77,13 @@ async def preview(session,actor,raw):
             if body.province_name is not None and body.province_name not in allowed_provinces:
                 raise ValueError('省份须选自官方院校目录')
             expert,account_status=experts[row['username']]
+            if not linked_disciplines(expert.secondary_disciplines, body.discipline_codes):
+                raise ValueError(SECONDARY_CONFLICT)
             changes.append({'expert_id':str(expert.id),'username':row['username'],'version':expert.version,
                 'qualification_status':expert.qualification_status,'service_status':expert.service_status,
                 'account_status':account_status,
                 'diff':{name:{'before':getattr(expert,name),'after':getattr(body,name)}
-                        for name in PROFILE_FIELDS if getattr(expert,name)!=getattr(body,name)}})
+                        for name in CSV_PROFILE_FIELDS if getattr(expert,name)!=getattr(body,name)}})
         except ValidationError as exc:
             # Do not echo rejected values (a misplaced password/identity column may contain secrets).
             errors.append({'row':number,'message':'字段格式无效：'+', '.join(str(e['loc'][0]) for e in exc.errors())})
@@ -114,6 +116,9 @@ async def apply(session,actor,preview_id,request_id):
         e=experts.get(c['expert_id'])
         if e is None or e.version!=c['version'] or e.qualification_status!=c['qualification_status'] or e.service_status!=c['service_status'] or statuses.get(e.user_id)!=c['account_status']:
             raise AppError('VERSION_CONFLICT',409,'专家档案或资格已变更，整批未更新，请重新预览')
+        codes = c['diff'].get('discipline_codes')
+        if codes and not linked_disciplines(e.secondary_disciplines, codes['after']):
+            raise AppError('VERSION_CONFLICT', 409, SECONDARY_CONFLICT)
     now=utcnow()
     for c in pending.canonical_changes:
         if not c['diff']: continue

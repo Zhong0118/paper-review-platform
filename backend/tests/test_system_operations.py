@@ -1,7 +1,7 @@
 import asyncio
 
 import pytest
-from sqlalchemy import func, select
+from sqlalchemy import event, func, select
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
 from app.core.exceptions import AppError
@@ -60,9 +60,25 @@ async def test_valid_tenant_code_and_reviewer_username_are_normalized(client):
 
 
 @pytest.mark.asyncio
-async def test_system_admin_creates_tenant_and_first_reviewer(client):
+async def test_system_admin_creates_tenant_and_first_reviewer(client, test_engine):
     admin = await login(client, "admin.system")
 
+    async def listed_with_reads():
+        reads = []
+
+        def count_reads(conn, cursor, sql, params, context, many):
+            if sql.lstrip().upper().startswith("SELECT"):
+                reads.append(sql)
+
+        event.listen(test_engine.sync_engine, "before_cursor_execute", count_reads)
+        try:
+            result = await client.get("/api/v1/system/tenants", headers=auth(admin))
+        finally:
+            event.remove(test_engine.sync_engine, "before_cursor_execute", count_reads)
+        assert result.status_code == 200, result.text
+        return result, len(reads)
+
+    initial, initial_reads = await listed_with_reads()
     response = await client.post(
         "/api/v1/system/tenants",
         headers=auth(admin, "create-pilot-univ"),
@@ -76,14 +92,16 @@ async def test_system_admin_creates_tenant_and_first_reviewer(client):
     reviewer = await login(client, "school.operator", "operator-secret-1")
     assert reviewer["user"]["role"] == "school_reviewer"
     assert reviewer["user"]["tenant_id"] == data["id"]
-    listed = await client.get("/api/v1/system/tenants", headers=auth(admin))
-    assert any(item["id"] == data["id"] for item in listed.json()["data"])
+    listed, reads = await listed_with_reads()
+    assert listed.json()["data"] == [*initial.json()["data"], data]
+    assert reads == initial_reads
     assert "password" not in listed.text and "password_hash" not in listed.text
 
 
 @pytest.mark.asyncio
 async def test_non_system_user_cannot_create_tenant(client):
     school = await login(client, "school.wang")
+    assert (await client.get("/api/v1/system/tenants", headers=auth(school))).status_code == 403
     response = await client.post(
         "/api/v1/system/tenants",
         headers=auth(school, "forbidden-create"),
@@ -109,6 +127,8 @@ async def test_suspend_tenant_invalidates_reviewer_and_resume_restores_login(cli
     )
     assert suspended.status_code == 200
     assert (await client.get("/api/v1/me", headers=auth(reviewer))).status_code == 401
+    listed = await client.get("/api/v1/system/tenants", headers=auth(admin))
+    assert suspended.json()["data"] in listed.json()["data"]
     resumed = await client.post(
         f"/api/v1/system/tenants/{tenant_id}:resume",
         headers=auth(admin, "resume-tenant"),
@@ -145,6 +165,8 @@ async def test_system_admin_manages_reviewers_and_protects_last_active_one(clien
         headers=auth(admin, "disable-first"),
     )
     assert disabled.status_code == 200
+    listed = await client.get("/api/v1/system/tenants", headers=auth(admin))
+    assert next(t["reviewer_count"] for t in listed.json()["data"] if t["id"] == tenant_id) == 1
     assert (await client.post("/api/v1/auth/login", json={"username": "school.first", "password": "operator-secret-1"})).status_code == 401
 
 

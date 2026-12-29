@@ -83,6 +83,28 @@ async def test_completed_file_cannot_be_overwritten(client, db_session, submitte
 
 
 @pytest.mark.asyncio
+async def test_inherited_files_require_new_transform_sources_per_purpose(client):
+    student = await login(client, 'student.lin')
+    thesis = await create_draft(client, student)
+    await attach_files(client, student, thesis['id'])
+    draft = await withdraw(client, student, await submit(client, student, thesis))
+    path = f"/api/v1/theses/{thesis['id']}"
+    files = draft['current_version']['files']
+    assert len(files) == 2 and all(f['requires_reupload_for_transform'] for f in files)
+    inherited = next(f for f in files if f['purpose'] == 'anonymous')
+    rejected = await client.post(path + '/pdf-transforms', headers=auth(student), json={
+        'expected_version': draft['version'], 'purpose': 'anonymous', 'operation': 'EXTRACT',
+        'sources': [{'file_id': inherited['file_id'], 'pages': [1]}],
+    })
+    assert rejected.status_code == 404
+    replacement = await pending(client, student, thesis['id'])
+    headers = {**auth(student), 'If-Draft-Revision': draft['current_version']['content_revision']}
+    assert (await client.post(f'/api/v1/files/{replacement}:complete', headers=headers)).status_code == 200
+    updated = (await client.get(path, headers=auth(student))).json()['data']['current_version']['files']
+    assert {f['purpose']: f['requires_reupload_for_transform'] for f in updated} == {'anonymous': False, 'original': True}
+
+
+@pytest.mark.asyncio
 async def test_pending_old_version_cannot_complete_after_withdraw(client, db_session):
     tokens = await login(client, 'student.lin')
     thesis = await create_draft(client, tokens)

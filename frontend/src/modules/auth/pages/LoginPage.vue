@@ -36,6 +36,7 @@ async function startDemo(role: RoleCode) {
 const submitting = ref(false)
 
 async function submitFormalLogin() {
+  if (submitting.value) return
   notice.value = ''
   if (!form.account.trim() || !form.password) {
     notice.value = '请输入账号和密码。'
@@ -45,7 +46,12 @@ async function submitFormalLogin() {
   try {
     await authStore.loginWithPassword(form.account.trim(), form.password)
     const role = authStore.user?.role
-    await router.push(role ? defaultRouteByRole[role] : '/login')
+    if (!role) return
+    const redirect = router.currentRoute.value.query.redirect
+    const target = typeof redirect === 'string' && /^\/(?![\\/])/.test(redirect)
+      ? router.resolve(redirect) : null
+    await router.replace(target?.meta.roleCodes?.includes(role) && !target.meta.demoOnly
+      ? target.fullPath : defaultRouteByRole[role])
   } catch (error) {
     notice.value = error instanceof Error ? error.message : '登录失败，请检查账号密码。'
   } finally {
@@ -59,16 +65,16 @@ async function submitFormalLogin() {
     <section class="login-card" aria-labelledby="login-title">
       <p class="login-card__eyebrow">ACCOUNT ACCESS</p>
       <h2 id="login-title">登录评审平台</h2>
-      <p class="login-card__intro">按身份来源选择登录方式；平台不开放公开注册。</p>
+      <p class="login-card__intro">{{ demoMode ? '按身份来源选择登录方式' : '请使用学校或平台分配的账号登录' }}</p>
 
-      <LoginChannelTabs v-model="activeChannel" />
+      <LoginChannelTabs v-if="demoMode" v-model="activeChannel" />
 
       <form
         v-if="activeChannel === 'platform'"
         id="login-panel-platform"
         class="login-form"
-        role="tabpanel"
-        aria-labelledby="login-tab-platform"
+        :role="demoMode ? 'tabpanel' : undefined"
+        :aria-labelledby="demoMode ? 'login-tab-platform' : 'login-title'"
         @submit.prevent="submitFormalLogin"
       >
         <label>
@@ -92,6 +98,17 @@ async function submitFormalLogin() {
 
       <SchoolIdentityPanel v-else-if="activeChannel === 'school'" />
       <InvitationActivationPanel v-else />
+
+      <details v-if="!demoMode" class="login-help">
+        <summary>忘记密码？</summary>
+        <ul>
+          <li><strong>学生、导师</strong>联系本校审核员。</li>
+          <li><strong>学校审核员</strong>联系系统管理员。</li>
+          <li><strong>评审专家</strong>联系平台运营人员，由其转交核验。</li>
+          <li><strong>平台运营人员和系统管理员</strong>联系运维负责人。</li>
+        </ul>
+        <p>请通过指定渠道核实身份，不要发送密码。</p>
+      </details>
 
       <section v-if="props.demoMode" class="demo-entry" aria-label="演示角色入口">
         <div class="demo-entry__heading">
@@ -194,6 +211,30 @@ async function submitFormalLogin() {
   color: #8d440c;
   font-size: 0.75rem;
 }
+
+.login-help {
+  margin-top: .625rem;
+  color: var(--color-text-secondary);
+  font-size: .8125rem;
+  line-height: 1.65;
+}
+
+.login-help summary {
+  width: fit-content;
+  margin-left: auto;
+  color: var(--color-primary);
+  line-height: 2rem;
+  cursor: pointer;
+}
+
+.login-help ul {
+  margin: .375rem 0;
+  padding: 0;
+  list-style: none;
+}
+
+.login-help strong { margin-right: .4em; color: var(--color-text-primary); }
+.login-help p { margin: 0; }
 
 .demo-entry {
   margin-top: 1.5rem;

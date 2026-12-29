@@ -87,6 +87,18 @@ describe('discipline and keyword inputs', () => {
     expect(wrapper.find('[role="listbox"]').exists()).toBe(false)
   })
 
+  it('accepts a unique match after composition without marking an unchanged draft dirty', async () => {
+    const wrapper = mount(DisciplineSelector, { props: { modelValue: { code: '0812', name: '计算机科学与技术' } } })
+    await wrapper.get('[data-action="open-discipline"]').trigger('click')
+    const search = wrapper.get('input[type="search"]')
+    await search.setValue('0812')
+    await search.trigger('keydown', { key: 'Enter', isComposing: true })
+    expect(wrapper.find('[role="listbox"]').exists()).toBe(true)
+    await search.trigger('keydown', { key: 'Enter' })
+    expect(wrapper.find('[role="listbox"]').exists()).toBe(false)
+    expect(wrapper.emitted('update:modelValue')).toBeUndefined()
+  })
+
   it('moves to the last result when ArrowUp starts keyboard navigation', async () => {
     const wrapper = mount(DisciplineSelector)
 

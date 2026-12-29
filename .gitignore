@@ -102,6 +102,8 @@ temp/
 storage/original/
 storage/anonymous/
 .playwright-mcp/
+.oil-ui/
+.superpowers/
 # Local code intelligence indexes
 .codegraph/
 .zvec-grep/

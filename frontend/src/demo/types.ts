@@ -1,4 +1,7 @@
+import type { ReviewTaskStatus } from '@/api/expertTasks'
+import type { ExpertTaskItem } from '@/modules/review/task'
 import type { RoleCode } from '@/types/roles'
+import type { ReviewDimensionKey, ReviewScoreInput } from '@/modules/review/scoring'
 
 export type ThesisStage =
   | 'DRAFT'
@@ -11,14 +14,6 @@ export type ThesisStage =
   | 'TERMINATED'
 
 export type DemoStage = ThesisStage
-
-export type ReviewTaskStatus =
-  | 'INVITED'
-  | 'IN_REVIEW'
-  | 'SUBMITTED'
-  | 'REJECTED'
-  | 'ACCEPT_TIMEOUT'
-  | 'CANCELLED'
 
 export type OperationsQueue =
   | 'PENDING_ASSIGNMENT'
@@ -98,7 +93,7 @@ export interface StorageLike {
 
 export interface StudentEligibility {
   eligible: boolean
-  status: 'ELIGIBLE' | 'SUSPENDED' | 'EXPIRED' | 'NOT_ELIGIBLE'
+  status: 'ELIGIBLE' | 'SUSPENDED' | 'EXPIRED' | 'NOT_ELIGIBLE' | 'UNASSIGNED'
   reason: string
   batchId: string
   batchName: string
@@ -134,6 +129,9 @@ export type StudentFileMetadata = ThesisFileMeta
 
 export interface StudentThesisDetail {
   id: string
+  contentRevision?: string
+  version?: number
+  publication?: { number: number; correctionPending: boolean }
   anonymousId: string
   title: string
   abstract: string
@@ -374,13 +372,7 @@ export interface DemoPublishedResult {
 }
 
 export interface StudentScoreDimension {
-  key:
-    | 'topicValue'
-    | 'literatureTheory'
-    | 'methodology'
-    | 'innovation'
-    | 'resultsWorkload'
-    | 'writingStandards'
+  key: ReviewDimensionKey
   label: string
   score: number
   maxScore: number
@@ -392,85 +384,6 @@ export interface DemoReview {
   score?: number
   recommendation?: string
   scoreInput?: ReviewScoreInput
-}
-
-/** 评阅维度 key：与六维模板快照一一对应（见 `REVIEW_SCORE_TEMPLATE`）。 */
-export type ReviewDimensionKey =
-  | 'topicValue'
-  | 'literatureTheory'
-  | 'methodology'
-  | 'innovation'
-  | 'resultsWorkload'
-  | 'writingStandards'
-
-/**
- * 六维评阅模板维度（设计规格 §4.4，版本化快照，页面按模板数据动态渲染不得写死）。
- * `key` 即评分输入字段名（ReviewScoreInput 的同名数值字段）。
- */
-export interface ReviewDimensionTemplate {
-  key: ReviewDimensionKey
-  label: string
-  maxScore: number
-  guide: string
-}
-
-/**
- * 演示批次六维模板快照（合计 100 分）。
- * 页面/服务不得写死维度与满分，一律从该模板投影读取。
- */
-export const REVIEW_SCORE_TEMPLATE: readonly ReviewDimensionTemplate[] = [
-  { key: 'topicValue', label: '选题价值', maxScore: 15, guide: '问题意义与研究价值' },
-  {
-    key: 'literatureTheory',
-    label: '文献与理论基础',
-    maxScore: 15,
-    guide: '综述充分性与理论依据',
-  },
-  {
-    key: 'methodology',
-    label: '研究设计与方法',
-    maxScore: 20,
-    guide: '方案合理性与方法严谨性',
-  },
-  {
-    key: 'innovation',
-    label: '研究内容与创新',
-    maxScore: 25,
-    guide: '工作量与创新贡献',
-  },
-  { key: 'writingStandards', label: '写作规范', maxScore: 10, guide: '结构与规范' },
-  {
-    key: 'resultsWorkload',
-    label: '综合学术水平',
-    maxScore: 15,
-    guide: '整体学术水准',
-  },
-]
-
-/**
- * 六维评阅输入（PAGE-010 提交载荷）。
- * `topicValue` 等数值字段对应模板维度（key 即字段名）；`evaluations` 为每维「可选评价」。
- */
-export interface ReviewScoreInput {
-  topicValue: number
-  literatureTheory: number
-  methodology: number
-  innovation: number
-  resultsWorkload: number
-  writingStandards: number
-  /** 每维可选评价（key → 评语）；缺省的维度不出现该 key。 */
-  evaluations?: Partial<Record<ReviewDimensionKey, string>>
-  recommendation: string
-  strengths: string
-  issues: string
-  revisionAdvice: string
-  overallComment: string
-}
-
-/** 提交前完整性/越界校验的单字段错误（服务端强制，演示实现模拟）。 */
-export interface ReviewInputError {
-  field: string
-  message: string
 }
 
 export interface SchoolAccountSummary {
@@ -496,37 +409,15 @@ export interface SchoolBill {
   consumedAt?: string
 }
 
-/** Task 5 专家任务允许动作（由任务状态与服务端规则派生，页面按钮据此渲染）。 */
-export type ExpertTaskAction = 'ACCEPT_TASK' | 'REJECT_TASK' | 'CONTINUE_REVIEW' | 'VIEW_SUBMITTED'
+export type { ExpertTaskAction, ReviewTaskStatus } from '@/api/expertTasks'
 
-export interface ExpertTaskSummary {
-  id: string
+/** 演示场景额外持有的内部关联字段仅用于模拟流转。 */
+export interface ExpertTaskSummary extends ExpertTaskItem {
   thesisId?: string
   expertId?: string
-  anonymousId: string
-  anonymousTitle: string
-  discipline: { code: string; name: string }
-  status: ReviewTaskStatus
   fee: number
-  dueAt: string
-  overdue: boolean
   round?: number
-  /** Task 5 起：接单截止（INVITED 任务显示；评阅截止与接单截止均按租户时区绝对时间展示）。 */
-  acceptBy?: string
-  /** 接单前材料不可见；接受后（IN_REVIEW）才可见（双盲红线）。专家端投影始终派生。 */
   materialsVisible?: boolean
-  /** 匿名化摘要（接单前可展示的匿名基本信息）。 */
-  abstract?: string
-  /** 专业匹配说明（接单详情 PAGE-009）。 */
-  matchNote?: string
-  /** 评审模板说明（六维快照说明，演示文案）。 */
-  templateNote?: string
-  /** 评审费用说明（接单详情 PAGE-009 展示；正式结算规则以后端为准）。 */
-  feeNote?: string
-  /** 存在待审批更正申请时置 true（列表「需要更正」标记与辅助 Tab 依据）。 */
-  correctionPending?: boolean
-  /** 允许动作：状态按钮由服务端派生，页面不自行推断。专家端投影始终派生。 */
-  allowedActions?: ExpertTaskAction[]
 }
 
 /** Task 5 专家任务列表查询：`own` 表示仅投影当前专家端演示人格（本人）的任务。 */

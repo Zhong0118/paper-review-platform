@@ -2,9 +2,10 @@
 import { nextTick, onMounted, ref } from 'vue'
 
 import StatusTag from '@/components/app/StatusTag.vue'
+import MaterialCheckHistory from './MaterialCheckHistory.vue'
 import type { StudentAction, StudentThesisDetail, SubmissionSource } from '@/demo/types'
 
-defineProps<{ thesis: StudentThesisDetail }>()
+defineProps<{ thesis: StudentThesisDetail; live?: boolean }>()
 const emit = defineEmits<{ close: []; action: [action: StudentAction] }>()
 const drawer = ref<HTMLElement>()
 const closeButton = ref<HTMLButtonElement>()
@@ -19,9 +20,11 @@ function filePurposeLabel(purpose: StudentThesisDetail['files'][number]['purpose
   return purpose === 'SCHOOL_ARCHIVE' ? '原始版' : '匿名版'
 }
 
-function fileSize(size: number) {
-  if (size === 0) return '大小待校验'
-  return `${(size / 1024 / 1024).toFixed(2)} MB`
+const fileStatus = {
+  VALID: '已上传',
+  REVIEW_REQUIRED: '需人工核验',
+  PENDING: '待校验',
+  INVALID: '文件校验未通过',
 }
 
 function handleKeydown(event: KeyboardEvent) {
@@ -83,7 +86,8 @@ onMounted(() => {
       <dl class="thesis-drawer__facts">
         <div>
           <dt>当前状态</dt>
-          <dd><StatusTag :status="thesis.stage" /></dd>
+          <dd v-if="thesis.publication?.correctionPending">更正处理中，第 {{ thesis.publication.number }} 版仍有效</dd>
+          <dd v-else><StatusTag :status="thesis.stage" /></dd>
         </div>
         <div>
           <dt>送审批次</dt>
@@ -100,9 +104,11 @@ onMounted(() => {
       </dl>
 
       <section v-if="thesis.publicReason" class="thesis-drawer__reason">
-        <h3>学校公开说明</h3>
+        <h3>流程说明</h3>
         <p>{{ thesis.publicReason }}</p>
       </section>
+
+      <MaterialCheckHistory v-if="live" :thesis-id="thesis.id" />
 
       <section>
         <h3>材料文件</h3>
@@ -110,7 +116,10 @@ onMounted(() => {
           <li v-for="file in thesis.files" :key="file.id">
             <strong>{{ filePurposeLabel(file.purpose) }}</strong>
             <span>{{ file.name }}</span>
-            <small>{{ fileSize(file.size) }} · {{ file.validationStatus }}</small>
+            <small>
+              <template v-if="file.size > 0">{{ (file.size / 1024 / 1024).toFixed(2) }} MB · </template>
+              {{ fileStatus[file.validationStatus] }}
+            </small>
           </li>
         </ul>
         <p v-else class="thesis-drawer__empty">暂无可展示的文件元数据。</p>
@@ -331,8 +340,27 @@ onMounted(() => {
 }
 
 @media (max-width: 480px) {
+  .thesis-drawer {
+    gap: 0.875rem;
+    padding: 1rem;
+  }
   .thesis-drawer__facts {
     grid-template-columns: 1fr;
+    gap: 0.5rem;
+  }
+  .thesis-drawer__facts div {
+    display: grid;
+    grid-template-columns: 5rem minmax(0, 1fr);
+    align-items: baseline;
+    padding: 0;
+    border: 0;
+  }
+  .thesis-drawer__facts dt {
+    font-size: 0.8125rem;
+  }
+  .thesis-drawer__facts dd {
+    margin: 0;
+    overflow-wrap: anywhere;
   }
 }
 </style>

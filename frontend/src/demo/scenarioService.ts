@@ -16,7 +16,14 @@ import {
   type PlatformState as FixturePlatformState,
 } from './platformFixtures'
 import type { PlatformState } from './platformFixtures'
-import { PlatformOperationError, REVIEW_SCORE_TEMPLATE } from './types'
+import { PlatformOperationError } from './types'
+import {
+  REVIEW_SCORE_TEMPLATE,
+  scoreRangeError,
+  validateReviewInput,
+  type ReviewDimensionKey,
+  type ReviewScoreInput,
+} from '@/modules/review/scoring'
 import type {
   DemoAction,
   BatchImportRow,
@@ -33,8 +40,6 @@ import type {
   DemoThesisSummary,
   OperationsItem,
   PlatformScenarioPreset,
-  ReviewDimensionKey,
-  ReviewScoreInput,
   RoleNotification,
   ScenarioService,
   SchoolSubmissionInput,
@@ -243,37 +248,9 @@ function totalScore(input: ReviewScoreInput) {
   return REVIEW_SCORE_TEMPLATE.reduce((sum, dimension) => sum + (input[dimension.key] ?? 0), 0)
 }
 
-/**
- * 六维评分输入校验（提交前完整性检查）：逐维校验数值范围（越界字段级报错），
- * 并校验必填文本项。`recommendation` 必须来自受控枚举（建议通过/建议修改/不通过）。
- * 返回字段级错误列表（缺项/越界均带字段名），空列表表示完整可用。
- */
-function validateReviewInput(input: ReviewScoreInput): { field: string; message: string }[] {
-  const errors: { field: string; message: string }[] = []
-  for (const dimension of REVIEW_SCORE_TEMPLATE) {
-    const value = input[dimension.key]
-    if (!Number.isFinite(value)) {
-      errors.push({ field: dimension.key, message: `${dimension.label}分值必须填写。` })
-      continue
-    }
-    if (value < 0 || value > dimension.maxScore) {
-      errors.push({
-        field: dimension.key,
-        message: `${dimension.label}分值应在 0–${dimension.maxScore} 之间（满分 ${dimension.maxScore}）。`,
-      })
-    }
-  }
-  const textFields: Array<{ field: keyof ReviewScoreInput; label: string }> = [
-    { field: 'overallComment', label: '总体评价' },
-    { field: 'issues', label: '主要问题' },
-    { field: 'revisionAdvice', label: '修改建议' },
-  ]
-  for (const item of textFields) {
-    const value = input[item.field]
-    if (typeof value !== 'string' || !value.trim()) {
-      errors.push({ field: item.field, message: `${item.label}为必填项。` })
-    }
-  }
+function validateDemoReview(input: ReviewScoreInput) {
+  // 演示服务保留原有的分值范围和结论枚举，整数限制由表单执行。
+  const errors = validateReviewInput(input, REVIEW_SCORE_TEMPLATE, scoreRangeError)
   if (!['建议通过', '建议修改', '不通过'].includes(input.recommendation)) {
     errors.push({ field: 'recommendation', message: '请选择评审结论（建议通过/建议修改/不通过）。' })
   }
@@ -309,7 +286,7 @@ function scoreDimensions(input: ReviewScoreInput): StudentScoreDimension[] {
     key: dimension.key,
     label: dimensionDisplayNames[dimension.key] ?? dimension.label,
     score: input[dimension.key],
-    maxScore: dimension.maxScore,
+    maxScore: dimension.max_score,
   }))
 }
 
@@ -1016,7 +993,7 @@ export function createScenarioService(
     saveReviewDraft: async (input?: ReviewScoreInput) => {
       // 草稿保存同样按模板做字段级完整性检查：服务端强制，页面只读视图不提供草稿入口。
       if (input) {
-        const draftErrors = validateReviewInput(input)
+        const draftErrors = validateDemoReview(input)
         if (draftErrors.length > 0) {
           throw new PlatformOperationError(
             'INVALID_INPUT',
@@ -1032,7 +1009,7 @@ export function createScenarioService(
     },
     submitFinalReview: async (input: ReviewScoreInput) => {
       // 提交前完整性检查：六维越界/缺项与必填文本均字段级报错，不产生任何状态写入。
-      const reviewErrors = validateReviewInput(input)
+      const reviewErrors = validateDemoReview(input)
       if (reviewErrors.length > 0) {
         throw new PlatformOperationError(
           'INVALID_INPUT',

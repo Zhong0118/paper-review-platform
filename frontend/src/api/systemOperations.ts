@@ -21,6 +21,8 @@ export interface SchoolReviewer {
   is_active: boolean
 }
 
+export type TenantCollege = TenantSummary['root_organization'] & { is_root: boolean }
+
 export interface CreateReviewerInput {
   username: string
   display_name: string
@@ -54,6 +56,14 @@ export function resumeTenant(id: string, options: RequestOptions) {
 
 export function listReviewers(tenantId: string) {
   return httpApi.get<SchoolReviewer[]>(`/system/tenants/${tenantId}/reviewers`)
+}
+
+export function listTenantColleges(tenantId: string) {
+  return httpApi.get<TenantCollege[]>(`/system/tenants/${tenantId}/colleges`)
+}
+
+export function createTenantCollege(tenantId: string, body: Pick<TenantCollege, 'external_id' | 'name'>, options: RequestOptions) {
+  return httpApi.post<TenantCollege>(`/system/tenants/${tenantId}/colleges`, body, options)
 }
 
 export function createReviewer(tenantId: string, body: CreateReviewerInput, options: RequestOptions) {

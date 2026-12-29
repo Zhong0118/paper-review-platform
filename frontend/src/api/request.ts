@@ -12,7 +12,7 @@
  * 错误码基线：见 docs/05_API设计/API设计.md 第 5 节。
  * 后端：FastAPI，API 基线路径 /api/v1（见 docs/05_API设计/API设计.md 第 1 节）。
  * 注意事项：
- *    - 401 自动清理会话并跳转登录。
+ *    - 401 在同一登录下最多续期重试一次。
  *    - 命令接口（提交/发布/提现等）必须传入幂等键，防重复提交。
  *    - 不在浏览器持久化签名地址或敏感论文内容。
  */
@@ -24,6 +24,7 @@ import axios, {
 } from 'axios'
 import { ElMessage } from 'element-plus'
 import { useAuthStore } from '@/stores/auth'
+import { isAccessDenied, isConflict, isUnconfirmedWrite } from './errors'
 
 /** 后端统一响应包装 */
 export interface ApiResponse<T> {
@@ -62,6 +63,12 @@ export type ApiErrorCode =
 export interface RequestOptions extends AxiosRequestConfig {
   /** 幂等键，命令接口必传 */
   idempotencyKey?: string
+  handlesConflict?: boolean
+  /** 操作页会主动重读并提示写入结果，避免与全局报错重复。 */
+  handlesUnconfirmedWrite?: boolean
+  handlesAccessDenied?: boolean
+  /** 阅读区就地处理授权变化，定时检查不能延长无人操作的会话。 */
+  readingCheck?: 'timer' | 'resume'
   onHeaders?: (headers: Record<string, unknown>) => void
 }
 
@@ -72,10 +79,26 @@ const http = axios.create({
   timeout: 15000,
 })
 
+type SessionRequest = InternalAxiosRequestConfig &
+  Pick<RequestOptions, 'handlesConflict' | 'handlesUnconfirmedWrite' | 'handlesAccessDenied' | 'readingCheck'> &
+  { sessionVersion?: number; retried?: boolean }
+const isAuthRequest = (url?: string) => url?.startsWith('/auth/')
+
+function endSession() {
+  useAuthStore().clearSession()
+  const target = location.pathname + location.search + location.hash
+  location.replace('/login?redirect=' + encodeURIComponent(target))
+}
+
 // 请求拦截：注入 token 与幂等键
 http.interceptors.request.use((config: InternalAxiosRequestConfig) => {
   const auth = useAuthStore()
-  if (auth.accessToken) {
+  const request = config as SessionRequest
+  if (request.sessionVersion !== undefined && request.sessionVersion !== auth.sessionVersion) {
+    throw new Error('登录身份已切换，请重新操作')
+  }
+  request.sessionVersion = auth.sessionVersion
+  if (!isAuthRequest(config.url) && auth.accessToken) {
     config.headers.set('Authorization', `Bearer ${auth.accessToken}`)
   }
 
@@ -90,18 +113,41 @@ http.interceptors.request.use((config: InternalAxiosRequestConfig) => {
 // 响应拦截：统一解包 + 错误映射
 http.interceptors.response.use(
   (response) => response,
-  (error: AxiosError<ApiResponse<unknown>>) => {
+  async (error: AxiosError<ApiResponse<unknown>>) => {
+    // Switching papers deliberately cancels the previous content transfer.
+    if (axios.isCancel(error)) throw error
     const code = error.response?.data?.code as ApiErrorCode | undefined
     const requestId = error.response?.data?.request_id
     const status = error.response?.status
 
-    // 认证失效：清理会话并跳转登录
-    if (status === 401 || code === 'AUTH_REQUIRED') {
+    const request = error.config as SessionRequest | undefined
+    if (request?.readingCheck === 'timer') throw error
+    if (request?.url === '/auth/login') {
+      throw new Error(error.response?.data?.message || '登录失败，请稍后重试')
+    }
+    if ((status === 401 || code === 'AUTH_REQUIRED') && request && !isAuthRequest(request.url)) {
       const auth = useAuthStore()
-      auth.clearSession()
-      window.location.href = '/login'
+      if (auth.sessionVersion !== request.sessionVersion) throw error
+      if (!request.retried && auth.refreshToken && !auth.user?.demo) {
+        // A late 401 may belong to a token another request already rotated.
+        if (request.headers.Authorization === `Bearer ${auth.accessToken}`) {
+          try {
+            await auth.renewSession()
+          } catch (failure) {
+            if (auth.sessionVersion === request.sessionVersion && axios.isAxiosError(failure) &&
+                failure.response?.status === 401) endSession()
+            throw failure
+          }
+        }
+        if (auth.sessionVersion !== request.sessionVersion) throw error
+        request.retried = true
+        return http.request(request)
+      }
+      endSession()
+      throw error
     }
 
+    if (request?.readingCheck || (request?.handlesAccessDenied && isAccessDenied(error))) throw error
     // 403/404 统一提示，防资源枚举
     if (status === 403 || code === 'ACCESS_DENIED') {
       ElMessage.error('您没有执行该操作的权限')
@@ -112,8 +158,8 @@ http.interceptors.response.use(
       return Promise.reject(error)
     }
     // 409 并发/状态冲突，提示刷新
-    if (status === 409 || code === 'VERSION_CONFLICT' || code === 'STATE_TRANSITION_DENIED') {
-      ElMessage.error('数据已变更，请刷新后重试')
+    if (isConflict(error)) {
+      if (!request?.handlesConflict) ElMessage.error('数据已变更，请刷新后重试')
       return Promise.reject(error)
     }
     if (code === 'RATE_LIMITED') {
@@ -121,6 +167,7 @@ http.interceptors.response.use(
       return Promise.reject(error)
     }
 
+    if (request?.handlesUnconfirmedWrite && isUnconfirmedWrite(error)) throw error
     // 其余：展示后端消息（若存在）
     const message = error.response?.data?.message ?? error.message ?? '请求失败'
     ElMessage.error(message)

@@ -1,5 +1,5 @@
 from uuid import UUID
-from sqlalchemy import CheckConstraint, ForeignKey, ForeignKeyConstraint, Integer, String, UniqueConstraint
+from sqlalchemy import CheckConstraint, ForeignKey, ForeignKeyConstraint, Integer, String, Index, text
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 from app.db.mixins import BaseModel
@@ -8,7 +8,8 @@ from app.db.mixins import BaseModel
 class PdfTransformOperation(BaseModel):
     __tablename__ = 'pdf_transform_operations'
     __table_args__ = (
-        UniqueConstraint('created_by', 'request_hash', name='uq_pdf_transform_request'),
+        Index('uq_pdf_transform_request', 'created_by', 'request_hash', unique=True,
+              postgresql_where=text("status <> 'CANCELLED'")),
         ForeignKeyConstraint(['source_version', 'thesis_id', 'tenant_id'],
             ['thesis_versions.id', 'thesis_versions.thesis_id', 'thesis_versions.tenant_id']),
         ForeignKeyConstraint(['new_file_id', 'thesis_id', 'tenant_id', 'purpose'],

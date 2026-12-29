@@ -33,8 +33,16 @@ export interface UpdateBatchInput extends Omit<CreateBatchInput, 'code'> {
 
 export type MembershipType = 'STUDENT' | 'SUPERVISOR'
 
+export interface SchoolCollege {
+  id: string
+  external_id: string
+  name: string
+  is_root: boolean
+}
+
 export interface SchoolMember {
   membership_id: string
+  organization_id: string
   user_id: string
   username: string
   display_name: string
@@ -49,6 +57,7 @@ export interface SchoolMember {
 
 export interface CreateMemberInput {
   membership_type: MembershipType
+  organization_id?: string
   username: string
   display_name: string
   external_id: string
@@ -56,6 +65,7 @@ export interface CreateMemberInput {
 }
 
 export interface UpdateMemberInput {
+  organization_id?: string
   display_name: string
   contact_phone: string | null
   contact_email: string | null
@@ -104,6 +114,10 @@ export function archiveBatch(id: string, expectedVersion: number, options: Reque
   return httpApi.post<ReviewBatch>(`/school-admin/batches/${id}:archive`, { expected_version: expectedVersion }, options)
 }
 
+export function listColleges() {
+  return httpApi.get<SchoolCollege[]>('/school-admin/colleges')
+}
+
 export function listMembers(membershipType?: MembershipType) {
   return httpApi.get<SchoolMember[]>('/school-admin/members', membershipType ? { params: { membership_type: membershipType } } : undefined)
 }
@@ -128,7 +142,8 @@ export function resetMemberPassword(id: string, password: string, options: Reque
   return httpApi.post<SchoolMember>(`/school-admin/members/${id}:reset-password`, { password }, options)
 }
 
-export function listEligibilities(batchId: string) {
+export function listEligibilities(batchId?: string) {
+  if (batchId === undefined) return httpApi.get<StudentEligibility[]>('/school-admin/eligibilities')
   return httpApi.get<StudentEligibility[]>(`/school-admin/batches/${batchId}/eligibilities`)
 }
 
@@ -144,8 +159,10 @@ export function resumeEligibility(id: string, options: RequestOptions) {
   return httpApi.post<StudentEligibility>(`/school-admin/eligibilities/${id}:resume`, {}, options)
 }
 
-export interface CloseoutItem {id:string; thesis_id:string; title:string|null; status:string}
-export type BatchCloseout = Record<'unpublished'|'objections'|'corrections',CloseoutItem[]>
+export interface CloseoutItem {id:string; thesis_id:string; title:string|null; status:string; dispatch_confirmed:boolean}
+export type BatchCloseout = Record<'unpublished'|'objections'|'corrections',CloseoutItem[]> & {
+  not_started: Pick<StudentEligibility, 'student_name' | 'student_no' | 'supervisor_name'>[]
+}
 export const getBatchCloseout = (id:string) => httpApi.get<BatchCloseout>(`/school-admin/batches/${id}/closeout`)
 
 export const saveDeadlines=(id:string,version:number,accept:number|null,review:number|null)=>

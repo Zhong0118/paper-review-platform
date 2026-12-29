@@ -3,7 +3,7 @@ from httpx import ASGITransport, AsyncClient
 from sqlalchemy import text
 from app.db.rls_context import bind_candidate_identity, verified_access_claims
 from scripts.acceptance_server import acceptance_environment
-from tests.helpers import auth, create_draft, login, attach_files, submit_current_draft
+from tests.helpers import assignment_payload, auth, create_draft, login, attach_files, submit_current_draft
 
 SCHOOL = '/api/v1/school-admin/program-catalogs'
 HEADER = '校内代码,校内名称,官方代码,状态\n'
@@ -46,6 +46,30 @@ async def test_import_errors_and_stale_preview(client,seed):
     assert first['id']!=second['id'] and second['count']==2
     r=await client.post(SCHOOL+':publish',headers=auth(school),json={**upload('改名'),'fingerprint':stale['fingerprint']})
     assert r.status_code==409
+
+async def test_pin_requires_a_selectable_program_at_the_time_of_binding(client, seed):
+    school = await login(client, 'school.wang', seed.password)
+    student = await login(client, 'student.lin', seed.password)
+    target = await batch(client, school)
+    disabled = await publish(client, school, {**upload(), 'csv': HEADER + '0007,原专业,0812,停用\n'})
+    refused = await bind(client, school, target, disabled)
+    assert refused.status_code == 422, refused.text
+    assert disabled['active_count'] == disabled['selectable_count'] == 0
+
+    mixed = await publish(client, school, upload('新专业', '0008'))
+    assert (mixed['count'], mixed['active_count'], mixed['selectable_count']) == (2, 1, 1)
+    setting = '/api/v1/school-admin/discipline-settings'
+    assert (await client.put(setting, headers=auth(school), json={'codes': [], 'expected_version': 0})).status_code == 200
+    entries = (await client.get(SCHOOL, headers=auth(school))).json()['data']
+    assert entries[0]['active_count'] == 1 and entries[0]['selectable_count'] == 0
+    assert (await bind(client, school, target, mixed)).status_code == 422
+    assert (await batch(client, school))['version'] == target['version']
+
+    assert (await client.put(setting, headers=auth(school), json={'codes': ['0812'], 'expected_version': 1})).status_code == 200
+    assert (await bind(client, school, target, mixed)).status_code == 200
+    options = (await client.get('/api/v1/catalog/student-programs', headers=auth(student))).json()['data']
+    assert [item['code'] for item in options['items']] == ['0008']
+
 
 async def test_two_school_mapping_and_legacy_with_real_rls():
     async with acceptance_environment('operations') as rt:
@@ -104,13 +128,13 @@ async def test_two_school_mapping_and_legacy_with_real_rls():
         v=await command(spath+':withdraw',sb,'withdraw2',version=v['version'],reason='虚构撤回')
         assert v['current_version']['school_program']==saved['current_version']['school_program']
         v=await command(spath+':submit',sb,'send3',version=v['version'])
-        v=await command(bpath+':confirm-anonymization',b,'pass3',decision='PASS',version=v['version'])
+        report=(await c.get(bpath,headers=auth(b))).json()['data']['anonymization']
+        v=await command(bpath+':confirm-anonymization',b,'pass3',decision='PASS',version=v['version'],expected_report_id=report['report_id'])
         await command(bpath+':confirm-dispatch',b,'dispatch',version=v['version'])
         platform=await login(c,'platform.chen',rt.seed_password)
-        from tests.test_dispatch import expert_id
         from tests.test_review import VALID_DRAFT
-        eid=await expert_id(c,platform,saved['id'],'zhou')
-        assignment=await command('/api/v1/platform-review/theses/'+saved['id']+':assign',platform,'assign',expert_id=eid)
+        candidate=await assignment_payload(c,platform,saved['id'],'expert.zhou')
+        assignment=await command('/api/v1/platform-review/theses/'+saved['id']+':assign',platform,'assign',**candidate)
         task=assignment['task']['id']
         await command(f'/api/v1/expert/tasks/{task}:accept',expert,'accept')
         private=['虚构乙专业',cb['id'],'school_program']

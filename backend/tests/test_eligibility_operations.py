@@ -1,7 +1,7 @@
 import asyncio
 
 import pytest
-from sqlalchemy import delete, func, select
+from sqlalchemy import delete, event, func, select
 from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker
 
 from app.core.exceptions import AppError
@@ -18,6 +18,31 @@ from tests.helpers import attach_files, auth, create_draft, login, submit_curren
 
 
 @pytest.mark.asyncio
+async def test_all_eligibilities_are_scoped_to_the_current_school():
+    from httpx import ASGITransport, AsyncClient
+    from scripts.acceptance_server import acceptance_environment
+
+    async with acceptance_environment("operations") as runtime:
+        async with AsyncClient(transport=ASGITransport(app=runtime.app), base_url="http://test") as client:
+            school, pilot, student = [
+                await login(client, name, runtime.seed_password)
+                for name in ("school.wang", "pilot.school", "student.lin")
+            ]
+            path = "/api/v1/school-admin/eligibilities"
+            own_batch = runtime.operations_ids["batch_id"]
+            own_id = runtime.operations_ids["eligibility_id"]
+            scoped = f"/api/v1/school-admin/batches/{own_batch}/eligibilities"
+            listed = (await client.get(path, headers=auth(pilot))).json()["data"]
+            assert [row["id"] for row in listed] == [own_id]
+            assert listed == (await client.get(scoped, headers=auth(pilot))).json()["data"]
+            other = await client.get(path, headers=auth(school))
+            assert other.status_code == 200 and other.json()["data"]
+            assert all(row["review_batch_id"] != own_batch for row in other.json()["data"])
+            assert (await client.get(scoped, headers=auth(school))).status_code == 404
+            assert (await client.get(path, headers=auth(student))).status_code == 403
+
+
+@pytest.mark.asyncio
 async def test_multiple_batches_choose_open_then_recent_closed_eligibility(client):
     school = await login(client, "school.wang")
     student = await login(client, "student.lin")
@@ -28,6 +53,17 @@ async def test_multiple_batches_choose_open_then_recent_closed_eligibility(clien
     batch_id = created.json()["data"]["id"]
     added = await client.post(f"/api/v1/school-admin/batches/{batch_id}/eligibilities", headers=auth(school, "elig-add"), json={"student_membership_id": student_id, "degree_type": "工学硕士"})
     assert added.status_code == 200, added.text
+    roster_url = "/api/v1/school-admin/eligibilities"
+    assert (await client.get(roster_url, headers=auth(student))).status_code == 403
+    roster = await client.get(roster_url, headers=auth(school))
+    assert roster.status_code == 200, roster.text
+    batches = (await client.get("/api/v1/school-admin/batches", headers=auth(school))).json()["data"]
+    expected = []
+    for batch in batches:
+        seats = await client.get(f"/api/v1/school-admin/batches/{batch['id']}/eligibilities", headers=auth(school))
+        expected.extend(seats.json()["data"])
+    assert roster.json()["data"] == expected
+    assert len({row["review_batch_id"] for row in expected}) >= 2
     current = await client.get("/api/v1/me/eligibility", headers=auth(student))
     assert current.status_code == 200
     assert current.json()["data"]["batch_name"] == "2026 年春季硕士论文盲审"
@@ -41,10 +77,11 @@ async def test_multiple_batches_choose_open_then_recent_closed_eligibility(clien
 
 
 @pytest.mark.asyncio
-async def test_historical_thesis_detail_keeps_its_own_batch_and_eligibility(client):
+async def test_historical_thesis_detail_keeps_its_own_batch_and_eligibility(client, test_engine):
     school = await login(client, "school.wang")
     student = await login(client, "student.lin")
     thesis = await create_draft(client, student)
+    await attach_files(client, student, thesis["id"], anonymous_name="first.pdf")
     old_student = thesis["student"]
     old_batch = next(row for row in (await client.get(
         "/api/v1/school-admin/batches", headers=auth(school),
@@ -90,6 +127,39 @@ async def test_historical_thesis_detail_keeps_its_own_batch_and_eligibility(clie
     current = (await client.get("/api/v1/me/eligibility", headers=auth(student))).json()["data"]
     assert current["batch_id"] == new_batch["id"]
     assert current["supervisor_name"] == "新导师"
+    stale = await client.post("/api/v1/theses", headers=auth(student), json={
+        "expected_batch_id": old_batch["id"], "title": "上一批的表单",
+        "discipline_code": "0812", "discipline_name": "计算机科学与技术", "keywords": ["盲审"],
+    })
+    assert stale.status_code == 409
+    assert stale.json()["code"] == "VERSION_CONFLICT" and not stale.json()["data"]
+    assert current["batch_code"] == new_batch["code"]
+    second = await create_draft(client, student, title="下一批论文", expected_batch_id=current["batch_id"])
+    assert second["review_batch"]["id"] == current["batch_id"]
+    await attach_files(client, student, second["id"], anonymous_name="second.pdf")
+
+    reads = []
+
+    def count_reads(conn, cursor, sql, params, context, many):
+        if sql.lstrip().upper().startswith("SELECT"):
+            reads.append(sql)
+
+    event.listen(test_engine.sync_engine, "before_cursor_execute", count_reads)
+    try:
+        response = await client.get("/api/v1/theses", headers=auth(student))
+    finally:
+        event.remove(test_engine.sync_engine, "before_cursor_execute", count_reads)
+    assert response.status_code == 200, response.text
+    items = response.json()["data"]
+    assert {item["id"] for item in items} == {thesis["id"], second["id"]}
+    for item in items:
+        detail = (await client.get(f"/api/v1/theses/{item['id']}", headers=auth(student))).json()["data"]
+        assert item == detail
+        expected = "first.pdf" if item["id"] == thesis["id"] else "second.pdf"
+        assert next(f for f in item["current_version"]["files"] if f["purpose"] == "anonymous")["filename"] == expected
+    for table in ("thesis_version_files", "workflow_events", "anonymization_checks"):
+        assert sum(f"FROM {table}" in stmt for stmt in reads) <= 1, (table, len(reads))
+    assert len(reads) <= 12, len(reads)
 
     for actor in (student, school):
         response = await client.get(f"/api/v1/theses/{thesis['id']}", headers=auth(actor))

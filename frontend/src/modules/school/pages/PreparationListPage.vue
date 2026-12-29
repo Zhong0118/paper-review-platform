@@ -1,19 +1,24 @@
 <script setup lang="ts">
-import { useRoute } from 'vue-router'
-import SensitiveFindingPanel from '@/components/app/SensitiveFindingPanel.vue'
+import { useRoute, useRouter } from 'vue-router'
+import { schoolBackLabel } from '../queueNavigation'
+import { ArrowDown, ArrowLeft, ArrowRight, Refresh, Search } from '@element-plus/icons-vue'
+import SchoolReviewDesk from '../components/SchoolReviewDesk.vue'
+import { actionGroup, canPerform, fileBinding, needsReason, type Command, type ReviewDraft } from '../preparation'
+import { usePreparationList } from '../usePreparationList'
 import { checkSensitiveThesis } from '@/api/sensitiveChecks'
 import type { ThesisDetail } from '@/api/theses'
 import TimeScopeSelect from '@/components/app/TimeScopeSelect.vue'
 import { useTimeScope } from '@/composables/useTimeScope'
-import { computed, onMounted, ref, watch, onBeforeUnmount } from 'vue'
+import { computed, nextTick, onMounted, ref, watch, onBeforeUnmount } from 'vue'
 
 import BlindRail from '@/components/app/BlindRail.vue'
 import PageHeader from '@/components/app/PageHeader.vue'
 import { useScenarioService } from '@/demo/serviceProvider'
 import { confirmAnonymization, getSchoolThesis, listSchoolTheses, terminateThesis } from '@/api/schoolReview'
+import { isAccessDenied, isConflict } from '@/api/errors'
 import { confirmDispatch } from '@/api/dispatch'
-import { toSchoolRow } from '@/api/adapters'
-import type { BatchImportRow, DemoThesisSummary, SchoolSubmissionInput } from '@/demo/types'
+import { toSchoolRow, type SchoolRow } from '@/api/adapters'
+import type { BatchImportRow, SchoolSubmissionInput } from '@/demo/types'
 import PortalLayout from '@/layouts/PortalLayout.vue'
 import { portalMenus } from '@/router/menus'
 import { useAuthStore } from '@/stores/auth'
@@ -23,33 +28,66 @@ import BatchImportPreview from '../components/BatchImportPreview.vue'
 import SchoolSubmissionDrawer from '../components/SchoolSubmissionDrawer.vue'
 import SchoolThesisTable from '../components/SchoolThesisTable.vue'
 
-const route = useRoute()
-const target = computed(() => typeof route?.query.thesis === 'string' ? route.query.thesis : '')
+const route = useRoute(), router = useRouter()
+const target = computed(() => route?.query.thesis)
+const targeted = computed(() => target.value !== undefined)
+const backLabel = computed(() => targeted.value ? schoolBackLabel(router) : '')
 const timeScope = useTimeScope()
 const demoEnabled = import.meta.env.VITE_DEMO_MODE === 'true'
 const service = demoEnabled ? useScenarioService() : null
-const selectedId = ref<string | null>(null)
-const decisionReason = ref('')
+const selectedId = ref('')
+const selectedDetail = ref<ThesisDetail | null>(null)
+const drafts = new Map<string, ReviewDraft>()
+const draft = ref<ReviewDraft>()
+const lastViewed = ref('')
+let listScroll = 0
 const notice = ref('')
 const authStore = useAuthStore()
-const rows = ref<DemoThesisSummary[]>([])
-const rawRows = ref<ThesisDetail[]>([])
-const selectedDetail = computed(() => rawRows.value.find(item => item.id === selectedId.value))
+const rows = ref<SchoolRow[]>([])
 const loading = ref(!demoEnabled)
 const loadError = ref('')
-const automaticCounts = ref({ pass: 0, reviewRequired: 0, failed: 0 })
+const detailError = ref('')
 const batchRows = ref<BatchImportRow[]>([])
 const drawerOpen = ref(false)
 const batchOpen = ref(false)
 const saving = ref(false)
-const query = ref('')
-const selectedRow = computed(() => rows.value.find((item) => item.id === selectedId.value) ?? null)
-const selectedActions = computed<string[]>(() => selectedRow.value?.allowedActions ?? [])
-const filteredRows = computed(() => {
-  const keyword = query.value.trim().toLowerCase()
-  if (!keyword) return rows.value
-  return rows.value.filter((row) => `${row.studentId}${row.studentName}${row.title}${row.discipline.code}${row.discipline.name}`.toLowerCase().includes(keyword))
+const refreshing = ref(false)
+const { work, query, batch, flagged, ascending, page, batches, counts, filtered, pages, displayed, automatic, reset, locate } =
+  usePreparationList(rows, demoEnabled)
+const filtersOpen = ref(false)
+const moreStates: Record<string, string> = {
+  sent: '已送出待派单', draft: '学生草稿', UNDER_REVIEW: '评阅中',
+  results: '待发布结果', COMPLETED: '已完成', TERMINATED: '已终止',
+}
+const filterSummary = computed(() => [
+  timeScope.scope.value === 'past_year' && '近一年创建',
+  batches.value.get(batch.value), moreStates[work.value], flagged.value && '只看需复核',
+].filter(Boolean).join(' · '))
+const peers = computed(() => {
+  const detail = selectedDetail.value
+  if (!detail || targeted.value) return []
+  const group = actionGroup(toSchoolRow(detail))
+  const items = filtered.value.filter(row => actionGroup(row) === group)
+  return items.some(row => row.id === detail.id) ? items : []
 })
+const position = computed(() => peers.value.findIndex(row => row.id === selectedId.value))
+function move(direction: number) {
+  const row = peers.value[position.value + direction]
+  if (position.value >= 0 && row) void openDetail(row.id)
+}
+function onKey(event: KeyboardEvent) {
+  if (event.key === 'Escape' && selectedId.value && !event.defaultPrevented && !event.isComposing) void backToList()
+}
+
+function hasUnsubmittedText() {
+  return Array.from(drafts.values()).some(d => d.PASS.trim() || d.REJECT.trim() || d.terminate.trim())
+}
+const removeGuard = !demoEnabled && router?.beforeEach((to, from) =>
+  to.path === from.path || (!saving.value && (!hasUnsubmittedText() || window.confirm('还有未提交的核验说明或理由，确定放弃并离开送审准备吗？'))),
+)
+function beforeUnload(event: BeforeUnloadEvent) {
+  if (saving.value || hasUnsubmittedText()) { event.preventDefault(); event.returnValue = '' }
+}
 
 onMounted(async () => {
   if (demoEnabled && service) {
@@ -57,112 +95,180 @@ onMounted(async () => {
     rows.value = await service.listSchoolTheses()
     return
   }
+  document.addEventListener('keydown', onKey)
+  window.addEventListener('beforeunload', beforeUnload)
   await loadRealRows()
 })
 
 let listGeneration = 0
+let selection = 0
+function clearSelection(id = '') {
+  selection++
+  selectedId.value = id
+  refreshing.value = false
+  selectedDetail.value = null
+  detailError.value = ''
+  draft.value = undefined
+  notice.value = ''
+  saving.value = false
+}
+
+function closeUnavailablePaper() {
+  drafts.delete(selectedId.value)
+  clearSelection(selectedId.value)
+  detailError.value = '稿件或查看权限已变更，请重新核对。'
+}
+
+async function backToList() {
+  if (saving.value) return
+  if (backLabel.value) return router.back()
+  if (targeted.value) {
+    await router.replace({ path:'/school/preparation', query:{time_scope:timeScope.scope.value} })
+    return
+  }
+  const id = selectedId.value
+  const refresh = !!detailError.value
+  clearSelection()
+  if (refresh) await loadRealRows()
+  locate(id)
+  await nextTick()
+  document.documentElement.scrollTop = listScroll
+  const buttons = Array.from(document.querySelectorAll<HTMLElement>('[data-view-id]'))
+  const trigger = buttons.find(button => button.dataset.viewId === id) ?? document.querySelector<HTMLElement>('.intake .tabs [aria-pressed="true"], [data-work-filter]')
+  trigger?.focus()
+}
+
+async function openDetail(id: string) {
+  if (demoEnabled || saving.value) return
+  if (!selectedId.value) listScroll = document.documentElement.scrollTop
+  if (selectedDetail.value?.id === id) {
+    selection++
+    refreshing.value = true
+    notice.value = ''
+  } else clearSelection(id)
+  lastViewed.value = id
+  const request = selection
+  try {
+    const detail = await getSchoolThesis(id)
+    if (request !== selection) return
+    if (detail.id !== id) return closeUnavailablePaper()
+    const key = [detail.version, fileBinding(detail), detail.anonymization.report_id].join(':')
+    const previous = drafts.get(id)
+    draft.value = previous?.key === key ? previous : {key, PASS:'',REJECT:'',terminate:''}
+    for (const action of ['PASS', 'REJECT', 'terminate'] as const) {
+      if (!canPerform(detail, action)) draft.value[action] = ''
+    }
+    if (draft.value.decision && !canPerform(detail,draft.value.decision)) draft.value.decision = undefined
+    if (!canPerform(detail,'REJECT') && canPerform(detail,'PASS')) draft.value.decision = 'PASS'
+    drafts.set(id, draft.value)
+    selectedDetail.value = detail
+  } catch (error) {
+    if (request !== selection) return
+    if (isAccessDenied(error)) return closeUnavailablePaper()
+    clearSelection(id)
+    detailError.value = error instanceof Error ? error.message : '论文加载失败，请重试'
+  } finally {
+    if (request === selection) refreshing.value = false
+  }
+}
+
 async function loadRealRows() {
   const request = ++listGeneration
-  rows.value = []
-  rawRows.value = []
-  automaticCounts.value = { pass: 0, reviewRequired: 0, failed: 0 }
-  loading.value = true
+  const reopen = selectedId.value
+  clearSelection()
+  loading.value = !targeted.value
   loadError.value = ''
-  try {
-    const items = target.value ? [await getSchoolThesis(target.value)] : await listSchoolTheses(...timeScope.request())
-    if (request !== listGeneration) return false
-    const counts = { pass: 0, reviewRequired: 0, failed: 0 }
-    for (const item of items) {
-      const conclusion = item.anonymization?.auto_conclusion
-      if (conclusion === 'PASS') counts.pass++
-      else if (conclusion === 'REVIEW_REQUIRED') counts.reviewRequired++
-      else if (conclusion === 'FAIL') counts.failed++
+  if (targeted.value) {
+    if (typeof target.value !== 'string' || !/^[\w-]+$/.test(target.value)) {
+      loadError.value = '论文链接无效，请返回完整列表'
+      return
     }
-    if (target.value) selectedId.value = target.value
-    rawRows.value = items
+    await openDetail(target.value)
+    return
+  }
+  try {
+    const items = await listSchoolTheses(...timeScope.request())
+    if (request !== listGeneration) return
     rows.value = items.map(toSchoolRow)
-    automaticCounts.value = counts
-    if (!rows.value.some(row => row.id === selectedId.value)) selectedId.value = null
-    return true
+    if (!batches.value.has(batch.value)) batch.value = ''
+    if (reopen && rows.value.some(row => row.id === reopen)) {
+      loading.value = false
+      await openDetail(reopen)
+    }
   } catch (error) {
-    if (request !== listGeneration) return false
-    rows.value = []
+    if (request !== listGeneration) return
+    if (isAccessDenied(error)) drafts.clear()
     loadError.value = error instanceof Error ? error.message : '加载失败，请重试。'
-    return false
   } finally {
     if (request === listGeneration) loading.value = false
   }
 }
 
-async function checkSelected() {
+async function runCommand(action: Command) {
   const detail = selectedDetail.value
-  const file = detail?.current_version?.files.find(f => f.purpose === 'anonymous')
-  if (!detail || !file || saving.value) return
-  saving.value = true; notice.value = ''
-  const identity = timeScope.identity.value
-  try {
-    await checkSensitiveThesis(detail.id, {expected_version: detail.version, file_id:file.file_id}, true)
-    if (identity !== timeScope.identity.value) return
-    await loadRealRows()
-  } catch(e) { if (identity === timeScope.identity.value) notice.value = e instanceof Error ? e.message : '检测失败，请重试' }
-  finally { saving.value = false }
-}
-
-async function decide(decision: 'PASS' | 'REJECT') {
-  if (!selectedId.value || saving.value) return
-  const row = rows.value.find((item) => item.id === selectedId.value)
+  if (!detail || !draft.value || saving.value || refreshing.value) return
+  const { id, version } = detail
+  if (!canPerform(detail,action)) return
+  const reason = action === 'check' || action === 'dispatch' ? '' : draft.value[action].trim()
+  if (needsReason(detail,action) && !reason) return
+  if (action === 'terminate' && !window.confirm(`确认永久终止“${detail.current_version?.title}”？未完成专家任务将取消，历史记录保留。`)) return
+  const request = selection
+  const options = { idempotencyKey: crypto.randomUUID(), handlesConflict: true }
   saving.value = true
   notice.value = ''
+  let conflict = false
   try {
-    const result = await confirmAnonymization(
-      selectedId.value,
-      { decision, version: Number((row as { version?: number } | undefined)?.version ?? 1), reason: decisionReason.value },
-      { idempotencyKey: crypto.randomUUID() },
-    )
-    if (!await loadRealRows()) return
-    notice.value = result.stage
+    if (action === 'check') {
+      const file = detail.current_version?.files.find(f => f.purpose === 'anonymous')
+      if (!file) throw new Error('当前版本缺少匿名稿')
+      await checkSensitiveThesis(id, { expected_version: version, file_id: file.file_id }, true)
+    } else if (action === 'dispatch') {
+      await confirmDispatch(id, version, options)
+    } else if (action === 'terminate') {
+      await terminateThesis(id, {
+        version, reason,
+        ...(detail.stage === 'DRAFT' && { expected_content_revision: detail.current_version?.content_revision }),
+      }, options)
+    } else if (action === 'PASS') {
+      const reportId = detail.anonymization.report_id
+      if (!reportId) return
+      await confirmAnonymization(id, { decision: action, version, reason, expected_report_id: reportId }, options)
+    } else {
+      const reportId = draft.value.returnReportId
+      await confirmAnonymization(id, { decision: action, version, reason,
+        ...(reportId && { expected_report_id: reportId }) }, options)
+    }
   } catch (error) {
-    notice.value = error instanceof Error ? error.message : '审核失败'
+    if (request === selection && isAccessDenied(error)) {
+      closeUnavailablePaper()
+      return
+    }
+    conflict = isConflict(error)
+    if (!conflict) {
+      if (request === selection) notice.value = error instanceof Error ? error.message : '操作失败，请重试'
+      return
+    }
   } finally {
-    saving.value = false
+    if (request === selection) saving.value = false
   }
-}
-
-async function sendOut() {
-  if (!selectedId.value || saving.value) return
-  const row = rows.value.find((item) => item.id === selectedId.value)
-  saving.value = true
-  notice.value = ''
-  try {
-    const result = await confirmDispatch(selectedId.value, Number((row as { version?: number } | undefined)?.version ?? 1), {
-      idempotencyKey: crypto.randomUUID(),
-    })
-    if (!await loadRealRows()) return
-    notice.value = `已确认送出 · ${(result as { stage?: string }).stage ?? ''}`
-  } catch (error) {
-    notice.value = error instanceof Error ? error.message : '确认送出失败'
-  } finally {
-    saving.value = false
+  if (request !== selection) return
+  drafts.delete(id)
+  const reload = loadRealRows()
+  const generation = listGeneration
+  await reload
+  if (generation !== listGeneration) return
+  if (conflict) {
+    if (selectedDetail.value?.id === id) notice.value = '论文或检测报告已变化，请重新核对后再操作'
+    return
   }
-}
-
-async function terminateSelected() {
-  const row = selectedRow.value
-  const reason = decisionReason.value.trim()
-  if (!row || saving.value || !reason || !selectedActions.value.includes('TERMINATE')) return
-  if (!window.confirm(`确认永久终止“${row.title}”？未完成专家任务将取消，历史记录保留。`)) return
-  saving.value = true
-  notice.value = ''
-  try {
-    await terminateThesis(row.id, { version: Number((row as { version?: number }).version), reason }, { idempotencyKey: crypto.randomUUID() })
-    if (!await loadRealRows()) return
-    decisionReason.value = ''
-    notice.value = '已终止送审，未完成任务已取消。'
-  } catch (error) {
-    notice.value = error instanceof Error ? error.message : '终止失败'
-  } finally {
-    saving.value = false
-  }
+  const result = {
+    check: '已重新检测匿名稿', PASS: '已通过匿名核验', REJECT: '已退回，等待学生修改并重新提交',
+    dispatch: '已确认送出', terminate: '已终止送审，未完成任务已取消',
+  }[action]
+  const receipt = `论文 ${id.slice(0, 8)} ${result}。`
+  if (loadError.value) loadError.value = receipt + loadError.value
+  else if (selectedId.value === id && detailError.value) detailError.value = receipt + detailError.value
+  else if (selectedDetail.value?.id === id) notice.value = action === 'PASS' ? result + '，请确认送出' : result
 }
 
 async function submitForStudent(input: SchoolSubmissionInput) {
@@ -180,99 +286,158 @@ async function showBatchPreview() {
   batchRows.value = await service.previewBatchImport()
   batchOpen.value = true
 }
-watch([timeScope.scope, timeScope.identity, target], () => {
+watch([timeScope.scope, timeScope.identity, target, () => authStore.sessionVersion], ([, identity,, session], [, oldIdentity,, oldSession]) => {
   if (demoEnabled) return
-  listGeneration++; rows.value = []; rawRows.value = []; selectedId.value = null; notice.value = ''
+  listGeneration++; rows.value = []; clearSelection()
+  if (identity !== oldIdentity || session !== oldSession) drafts.clear()
+  reset(); lastViewed.value = ''
   if (authStore.user) void loadRealRows()
 })
-onBeforeUnmount(() => { listGeneration++ })
+onBeforeUnmount(() => {
+  listGeneration++; selection++; drafts.clear()
+  if (removeGuard) removeGuard()
+  document.removeEventListener('keydown', onKey)
+  window.removeEventListener('beforeunload', beforeUnload)
+})
 </script>
 
 <template>
-  <PortalLayout :menu-items="portalMenus('school_reviewer', demoEnabled)" active-path="/school/preparation" :context-label="demoEnabled ? '学校端 · 海岳大学' : '学校端 · ' + (authStore.user?.tenantCode ?? '本校')" :user-name="authStore.user?.displayName ?? '王老师'">
-    <div class="preparation-page">
-      <PageHeader eyebrow="PAGE-004 · REVIEW PREPARATION" title="送审准备"  :description="demoEnabled ? '统一管理学生自提、学校单篇代传与批量导入论文，并在送出前完成材料与匿名化核验。' : '核对本校学生提交的材料，完成匿名核验并确认送出。'">
-        <template #actions>
-          <button v-if="demoEnabled" type="button" class="action secondary" data-action="open-school-submission" @click="drawerOpen = true">单篇代传</button>
-          <button v-if="demoEnabled" type="button" class="action primary" data-action="open-batch-preview" @click="showBatchPreview">批量导入</button>
-          <button v-if="demoEnabled" type="button" class="action quiet">下载导入模板</button>
-        </template>
-      </PageHeader>
-      <p v-if="target">正在查看收尾清单中的论文 · <RouterLink to="/school/preparation">返回完整列表</RouterLink></p>
-      <TimeScopeSelect v-if="!demoEnabled && !target" :model-value="timeScope.scope.value" :meta="timeScope.meta.value" @update:model-value="timeScope.setScope" />
-      <BlindRail audience="本校学生身份、原始论文与匿名材料" hidden-from="专家身份与专家联系方式不在学校准备页展示" stage="材料准备与匿名核验" />
-      <p v-if="demoEnabled" class="submission-policy">学校可直接提交，无需学生再次确认；学生仍可在“我的论文”查看学校代传记录。</p>
-      <p v-if="loading" role="status">正在加载本校论文与检测统计…</p>
-      <div v-else-if="loadError" role="alert">
-        <p>{{ loadError }}</p>
-        <button type="button" data-action="reload-preparation" @click="loadRealRows">重新加载</button>
-      </div>
-      <template v-else>
-      <p v-if="!demoEnabled" class="submission-policy">按本校每篇论文最近一次自动检测结论统计；记录可能来自退回前的旧版本，不代表当前版本已通过。无检测记录不计入，人工审核和列表搜索不改变分类。</p>
-      <AnonymizationCheckPanel v-bind="demoEnabled ? { pass: 18, reviewRequired: 3, failed: 1 } : automaticCounts" />
-      <section class="workbench" aria-label="学校论文列表">
-        <header><div><span>THESIS INTAKE</span><h2>本校论文</h2></div><label>搜索<input v-model="query" placeholder="学号、姓名、论文或专业" /></label></header>
-        <SchoolThesisTable :preference-identity="demoEnabled ? null : authStore.user" :rows="filteredRows" @select="selectedId = $event; decisionReason = ''; notice = ''" />
-        <p v-if="!demoEnabled" class="submission-policy">
-          当前为真实审核：按钮由服务端允许动作驱动。检测失败不能通过。
-        </p>
-        <SensitiveFindingPanel v-if="!demoEnabled && selectedDetail" :key="selectedDetail.id" :detail="selectedDetail" :busy="saving" school @check="checkSelected" />
-        <div v-if="!demoEnabled && selectedId" class="review-actions">
-          <textarea
-            v-if="selectedActions.includes('REJECT_ANONYMIZATION') || selectedActions.includes('TERMINATE')"
-            v-model="decisionReason"
-            placeholder="人工核验、退回或终止理由（词表待核查项通过时需填写）"
-          ></textarea>
-          <button
-            v-if="selectedActions.includes('CONFIRM_ANONYMIZATION')"
-            type="button"
-            class="action primary"
-            :disabled="saving"
-            @click="decide('PASS')"
-          >
-            通过匿名核验
-          </button>
-          <button
-            v-if="selectedActions.includes('REJECT_ANONYMIZATION')"
-            type="button"
-            class="action secondary"
-            :disabled="saving"
-            @click="decide('REJECT')"
-          >
-            退回草稿
-          </button>
-          <button
-            v-if="selectedActions.includes('CONFIRM_DISPATCH')"
-            type="button"
-            class="action primary"
-            :disabled="saving"
-            @click="sendOut"
-          >
-            确认送出
-          </button>
-          <button v-if="selectedActions.includes('TERMINATE')" type="button" class="action secondary"
-            data-action="terminate-thesis" :disabled="saving || !decisionReason.trim()" @click="terminateSelected">终止送审</button>
-          <p v-if="notice" role="status">{{ notice }}</p>
-        </div>
-      </section>
-      <BatchImportPreview v-if="batchOpen" :rows="batchRows" />
+  <PortalLayout :menu-items="portalMenus('school_reviewer', demoEnabled)" active-path="/school/preparation"
+    :focused="!!selectedId" :context-label="demoEnabled ? '学校端 · 海岳大学' : '学校端 · ' + (authStore.user?.tenantCode ?? '本校')" :user-name="authStore.user?.displayName ?? undefined">
+    <section v-if="!targeted && !loadError && !loading" v-show="!selectedId" class="intake"
+      :class="{ foldable: !demoEnabled, collapsed: !demoEnabled && !filtersOpen }" aria-label="学校论文列表">
+      <template v-if="demoEnabled">
+        <PageHeader title="送审准备" eyebrow="学校端" description="学校可直接提交，无需学生再次确认；学生仍可在“我的论文”查看学校代传记录。">
+          <template #actions>
+            <button data-action="open-school-submission" @click="drawerOpen = true">单篇代传</button>
+            <button data-action="open-batch-preview" @click="showBatchPreview">批量导入</button>
+          </template>
+        </PageHeader>
+        <BlindRail audience="本校学生身份、原始论文与匿名材料" hidden-from="专家身份与专家联系方式" stage="材料准备与匿名核验" />
+        <AnonymizationCheckPanel :pass="18" :review-required="3" :failed="1" />
       </template>
+      <header class="toolbar">
+        <h1 v-if="!demoEnabled">送审准备</h1>
+        <label class="search"><Search /><input v-model="query" aria-label="搜索论文" type="search" placeholder="题名、编号、姓名" title="按题名、编号、姓名、学号或专业搜索" /></label>
+        <button v-if="!demoEnabled" type="button" data-filter-toggle :aria-expanded="filtersOpen" @click="filtersOpen = !filtersOpen">
+          筛选 <ArrowDown aria-hidden="true" />
+        </button>
+        <div class="list-options">
+          <select v-model="batch" aria-label="送审批次" data-batch-filter>
+            <option value="">全部批次</option>
+            <option v-for="[id, name] in batches" :key="id" :value="id">{{ name }}</option>
+          </select>
+          <TimeScopeSelect v-if="!demoEnabled" compact :model-value="timeScope.scope.value" :meta="timeScope.meta.value" @update:model-value="timeScope.setScope" />
+          <button v-if="!demoEnabled" type="button" class="refresh" title="刷新列表" aria-label="刷新列表" @click="loadRealRows"><Refresh /></button>
+        </div>
+        <p v-if="!demoEnabled && !filtersOpen && filterSummary" data-filter-summary>{{ filterSummary }}</p>
+      </header>
+      <SchoolThesisTable :live="!demoEnabled" :preference-identity="demoEnabled ? null : authStore.user"
+        :rows="displayed" :ascending="ascending" :current="lastViewed" @sort="ascending = !ascending" @select="openDetail">
+        <template #filters>
+          <div class="tabs" aria-label="办理状态">
+            <button v-for="item in counts" :key="item.id" :aria-pressed="work === item.id" @click="work=item.id">
+              {{ item.label }}<b>{{ item.count }}</b>
+            </button>
+          </div>
+          <label class="risk"><input type="checkbox" v-model="flagged">只看需复核</label>
+          <select :value="counts.some(c=>c.id===work) ? '' : work" aria-label="更多办理状态" data-work-filter
+            @change="work=($event.target as HTMLSelectElement).value">
+            <option value="" disabled>更多状态</option>
+            <option v-for="item in counts" :key="item.id" :value="item.id">{{ item.label }}</option>
+            <option v-for="(label, key) in moreStates" :key="key" :value="key">{{ label }}</option>
+          </select>
+        </template>
+      </SchoolThesisTable>
+      <div v-if="!filtered.length" class="empty" role="status">
+        {{ !rows.length ? '当前时间范围暂无论文' : work === 'school' && !flagged && !query && !batch ? '暂无待我办理的论文' : '没有符合条件的论文' }}
+        <button v-if="rows.length" @click="reset();work='all'">查看全部论文</button>
+        <button v-if="timeScope.scope.value !== 'all'" @click="timeScope.setScope('all')">查看全部时间</button>
+      </div>
+      <footer v-if="!demoEnabled">
+        <span aria-live="polite">共 {{ filtered.length }} 篇</span>
+        <details>
+          <summary>匿名核验统计</summary>
+          <p>按时间范围内每篇论文最近一次自动检测统计，含旧稿，不代表当前版本已通过。筛选不改变统计。</p>
+          <AnonymizationCheckPanel v-bind="automatic" />
+        </details>
+        <div v-if="pages > 1" class="pager">
+          <button :disabled="page<=1" aria-label="上一页" @click="page--"><ArrowLeft /></button>
+          {{ page }} / {{ pages }}
+          <button :disabled="page>=pages" aria-label="下一页" @click="page++"><ArrowRight /></button>
+        </div>
+      </footer>
+    </section>
+    <div v-if="loading" role="status">正在加载论文…</div>
+    <div v-else-if="loadError" role="alert">
+      {{ loadError }} <button v-if="targeted" @click="backToList">{{ backLabel || '返回完整列表' }}</button>
+      <button v-else data-action="reload-preparation" @click="loadRealRows">重新加载</button>
     </div>
+    <SchoolReviewDesk v-else-if="selectedId" :key="selectedId" :detail="selectedDetail" :draft="draft" :error="detailError"
+      :position="position" :total="peers.length" :saving="saving" :refreshing="refreshing" :notice="notice" :targeted="targeted" :back-label="backLabel"
+      @back="backToList" @move="move" @reload="openDetail(selectedId)" @command="runCommand" @unavailable="closeUnavailablePaper" />
+    <BatchImportPreview v-if="batchOpen" :rows="batchRows" />
     <SchoolSubmissionDrawer v-if="drawerOpen" :saving="saving" @close="drawerOpen = false" @submit="submitForStudent" />
   </PortalLayout>
 </template>
 
 <style scoped>
-.preparation-page { display: grid; gap: 1rem; }
-.workbench { min-width: 0; }
-.submission-policy { margin: 0; padding: 0.7rem 0.85rem; border-left: 3px solid #1b4f8a; background: #edf3f9; color: #31526e; font-size: 0.75rem; }
-.action { min-height: 2.5rem; padding: 0.45rem 0.75rem; border-radius: 0.35rem; font-weight: 650; cursor: pointer; }
-.action.primary { border: 1px solid #1b4f8a; background: #1b4f8a; color: white; }
-.action.secondary { border: 1px solid #7f99b1; background: #edf3f9; color: #174a79; }
-.action.quiet { border: 1px solid #bbc6cf; background: white; color: #44535f; }
-.workbench > header { display: flex; align-items: flex-end; justify-content: space-between; gap: 1rem; margin-bottom: 0.6rem; }
-.workbench header span { color: #6b7883; font-family: var(--font-data); font-size: 0.65rem; letter-spacing: 0.12em; }
-.workbench h2 { margin: 0.15rem 0 0; color: #263744; font-family: var(--font-display); font-size: 1rem; }
-.workbench label { display: grid; gap: 0.25rem; color: #677580; font-size: 0.68rem; }
-.workbench input { width: min(22rem, 48vw); height: 2.35rem; padding: 0 0.65rem; border: 1px solid #cbd4dc; border-radius: 0.35rem; background: white; }
+.intake { min-width:0; color:#192d43; font-size:.875rem; }
+.toolbar, .tabs, .search, button:not([data-filter-toggle]), .risk, footer, .pager { display:flex; align-items:center; gap:.6rem; }
+.toolbar { margin-bottom:1rem; flex-wrap:wrap; }
+.list-options { display:contents; }
+.toolbar h1 { font-size:1.55rem; font-weight:650; letter-spacing:.025em; margin-right:auto; }
+.toolbar select, .search, .refresh { height:2.35rem; border:1px solid #cfd9e5; border-radius:.4rem; padding:0 .7rem; }
+.toolbar select { max-width:17rem; }
+.search { width:min(17rem,100%); }
+.search:focus-within { outline:2px solid var(--color-primary); }
+.search input { outline:none; min-width:0; flex:1; }
+svg { width:1.05rem; height:1.05rem; color:#506278; }
+button, select, summary, .risk { cursor:pointer; }
+button:disabled { opacity:.45; cursor:default; }
+button:hover, summary:hover { color:var(--color-primary); }
+.tabs { gap:clamp(.8rem,2vw,2rem); margin-right:auto; }
+.tabs button { position:relative; height:3.35rem; font-size:.93rem; color:#506278; gap:.45rem; white-space:nowrap; }
+.tabs b { background:#edf1f6; color:#627489; line-height:1.35rem; font-size:.8rem; border-radius:.3rem; min-width:1.4rem; padding:0 .35rem; }
+.tabs [aria-pressed=true] { color:var(--color-primary); font-weight:600; box-shadow:inset 0 -3px var(--color-primary); }
+.tabs [aria-pressed=true] b { background:var(--color-primary); color:white; }
+.risk, [data-work-filter], footer { color:#506278; font-size:.8rem; }
+.risk input { width:1rem;height:1rem;accent-color:var(--color-primary); }
+[data-work-filter] { max-width:9rem; padding:.35rem; }
+.empty { text-align:center; padding:4rem 1rem; color:#52667a; }
+.empty button { display:inline-flex; padding:.5rem; color:var(--color-primary); }
+footer { gap:1.25rem; align-items:baseline; margin:1.2rem 0; flex-wrap:wrap; }
+details { max-width:30rem; }
+details p { margin:.75rem 0; }
+.pager { margin-left:auto; }
+.pager button { padding:.5rem; }
+@media(max-width:1100px) {
+  .toolbar h1 { width:100%; font-size:1.3rem; }
+  .tabs { flex:1 1 100%; overflow:auto; justify-content:space-between; }
+  .intake :deep(.table-controls) { padding-bottom:.5rem; }
+}
+@media(max-width:820px) {
+  .toolbar { display:grid; grid-template-columns:minmax(0,1fr) minmax(7.5rem,1fr) 2.25rem; margin-bottom:.35rem; gap:.5rem; }
+  .foldable .toolbar { grid-template-columns:auto minmax(0,1fr) auto; }
+  .foldable .toolbar .search { grid-column:2; width:100%; }
+  .foldable [data-filter-toggle] { padding:0 .6rem; border:1px solid #cfd9e5; border-radius:.4rem; height:2.2rem; }
+  .foldable:not(.collapsed) .list-options { display:grid; grid-column:1/-1; grid-template-columns:1fr 1fr 2.25rem; gap:.5rem; }
+  .foldable .toolbar :deep(.compact) { display:contents; }
+  .foldable .toolbar :deep(.compact p) { grid-column:1/-1; order:1; }
+  .collapsed [data-batch-filter], .collapsed :deep(.compact select), .collapsed .refresh,
+  .collapsed [data-work-filter], .collapsed .risk, .collapsed :deep(.column-preferences) { display:none; }
+  .toolbar h1 { flex:0 0 auto; width:auto; font-size:1.1rem; }
+  .toolbar .search { grid-column:2/-1; min-width:0; width:min(calc(100vw - 8rem),23rem); justify-self:end; }
+  .toolbar .search input { font-size:.78rem; }
+  .toolbar select { min-width:0; max-width:100%; }
+  .toolbar .refresh { justify-content:center; padding:0; }
+  .toolbar select,.toolbar .search,.toolbar .refresh { height:2.2rem; font-size:.825rem; }
+  .search input { width:0; }
+  .toolbar :deep(.compact select) { width:100%; height:2.2rem; font-size:.825rem; }
+  .tabs { gap:.7rem; }
+  .tabs button { font-size:.83rem; gap:.25rem; }
+  .tabs b { font-size:.74rem; min-width:1rem; padding:0 .2rem; }
+  .intake :deep(.table-controls) { gap:.4rem; }
+  footer { gap:.75rem; }
+}
 </style>

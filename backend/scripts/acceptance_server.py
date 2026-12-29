@@ -16,7 +16,6 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from types import SimpleNamespace
 from typing import AsyncIterator, Callable, Sequence
-from urllib.parse import urlparse, urlunparse
 from uuid import UUID
 
 BACKEND_DIR = Path(__file__).resolve().parents[1]
@@ -34,8 +33,9 @@ from sqlalchemy.ext.asyncio import (
 )
 
 from app.core.config import get_settings
+from scripts.local_test_db import checked_test_url, validate_database_target
 
-SCENARIOS = ("empty", "accepted", "published", "operations")
+SCENARIOS = ("empty", "accepted", "published", "operations", "pilot", "tender")
 DEFAULT_PORT = 8011
 OPERATIONS_PASSWORD = "PilotOnly!2026Test"
 
@@ -140,21 +140,6 @@ async def _prepare_operations(client: AsyncClient, sessions: async_sessionmaker[
         })
 
 
-def validate_database_target(database_url: str) -> str:
-    parsed = urlparse(database_url)
-    try:
-        port = parsed.port
-    except ValueError as exc:
-        raise ValueError("database port must be 5433") from exc
-    if parsed.hostname not in {"127.0.0.1", "localhost"}:
-        raise ValueError("acceptance database must use a loopback host")
-    if port != 5433:
-        raise ValueError("acceptance database must use host port 5433")
-    if not parsed.scheme.startswith("postgresql"):
-        raise ValueError("acceptance database must use PostgreSQL")
-    return urlunparse(parsed._replace(path="/paper_review_test"))
-
-
 def validate_port(port: int | str) -> int:
     value = int(port)
     if not 1024 <= value <= 65535:
@@ -218,6 +203,9 @@ async def _prepare_scenario(
         return ScenarioState()
     if scenario == "operations":
         return await _prepare_operations(client, sessions)
+    if scenario in {"pilot", "tender"}:
+        from scripts.pilot_scenario import prepare_pilot
+        return ScenarioState(operations_ids=await prepare_pilot(client, seed.password, tender=scenario == "tender"))
     if scenario == "accepted":
         expert, _student, task_id = await accepted_task(client, seed)
         return ScenarioState(
@@ -252,9 +240,9 @@ async def acceptance_environment(
     original_auth_database = os.environ.get("AUTH_DATABASE_URL")
     original_storage = os.environ.get("STORAGE_ROOT")
     original_seed_password = os.environ.get("SEED_PASSWORD")
-    test_url = validate_database_target(get_settings().database_url)
+    test_url = checked_test_url(get_settings())
     os.environ["DATABASE_URL"] = test_url
-    if scenario == "operations":
+    if scenario in {"operations", "pilot", "tender"}:
         os.environ["SEED_PASSWORD"] = OPERATIONS_PASSWORD
     get_settings.cache_clear()
 
@@ -264,8 +252,6 @@ async def acceptance_environment(
     app: FastAPI | None = None
     storage_context: tempfile.TemporaryDirectory[str] | None = None
     storage_root: Path | None = None
-    api_module = None
-    original_api_engine = None
     get_session_dependency = None
     get_auth_session_dependency = None
 
@@ -316,11 +302,9 @@ async def acceptance_environment(
             await owner_engine.dispose()
             owner_engine = None
 
-            engine = create_async_engine(
-                roles.business_url,
-                pool_pre_ping=True,
-                connect_args={"server_settings": {"search_path": schema}},
-            )
+            from app.db.session import create_business_engine
+
+            engine = create_business_engine(roles.business_url, schema=schema)
             sessions = async_sessionmaker(engine, expire_on_commit=False, class_=AsyncSession)
             auth_engine = create_async_engine(
                 roles.auth_url,
@@ -331,13 +315,9 @@ async def acceptance_environment(
 
             from app.db.session import get_auth_session, get_session
             from app.main import create_app
-            import app.api as api_module_ref
 
             get_session_dependency = get_session
             get_auth_session_dependency = get_auth_session
-            api_module = api_module_ref
-            original_api_engine = api_module.engine
-            api_module.engine = engine
             app = create_app()
 
             async def isolated_session() -> AsyncIterator[AsyncSession]:
@@ -363,6 +343,10 @@ async def acceptance_environment(
                     transport=ASGITransport(app=app), base_url="http://acceptance"
                 ) as client:
                     state = await _prepare_scenario(scenario, client, sessions)
+                if scenario == "tender":
+                    from scripts.tender_scenario import set_rehearsal_dates, write_samples
+                    await set_rehearsal_dates(test_url, schema, state.operations_ids['older_id'])
+                    write_samples(storage_root / "samples")
                 settings = get_settings()
                 yield AcceptanceRuntime(
                     app=app,
@@ -381,7 +365,6 @@ async def acceptance_environment(
             finally:
                 app.dependency_overrides.pop(get_session, None)
                 app.dependency_overrides.pop(get_auth_session, None)
-                api_module.engine = original_api_engine
                 await engine.dispose()
                 engine = None
                 await auth_engine.dispose()
@@ -391,8 +374,6 @@ async def acceptance_environment(
             app.dependency_overrides.pop(get_session_dependency, None)
         if app is not None and get_auth_session_dependency is not None:
             app.dependency_overrides.pop(get_auth_session_dependency, None)
-        if api_module is not None and original_api_engine is not None:
-            api_module.engine = original_api_engine
         if engine is not None:
             await engine.dispose()
         if auth_engine is not None:
@@ -443,6 +424,8 @@ async def serve(scenario: str, port: int) -> None:
         print(f"scenario={runtime.scenario}", flush=True)
         print(f"resource_id={runtime.resource_id}", flush=True)
         print(f"storage_root={runtime.storage_root}", flush=True)
+        if scenario == "tender":
+            print(f"sample_dir={runtime.storage_root / 'samples'}", flush=True)
         if runtime.task_id:
             print(f"task_id={runtime.task_id}", flush=True)
         if runtime.thesis_id:

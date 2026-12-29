@@ -1,11 +1,12 @@
 import { computed, ref } from 'vue'
 import { defineStore } from 'pinia'
 
-import { scenarioService } from '@/demo/serviceProvider'
+import { useScenarioService } from '@/demo/serviceProvider'
 import type { DemoScenarioSnapshot } from '@/demo/types'
 import type { RoleCode } from '@/types/roles'
 
 export const useDemoScenarioStore = defineStore('demoScenario', () => {
+  const scenarioService = useScenarioService()
   const snapshot = ref<DemoScenarioSnapshot | null>(null)
   const loading = ref(false)
   const errorMessage = ref<string | null>(null)

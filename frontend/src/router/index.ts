@@ -33,6 +33,7 @@ router.beforeEach((to) => {
 
   const role = authStore.user?.role
   if (!role) return { path: '/login', query: { redirect: to.fullPath } }
+  if (to.meta.demoOnly && import.meta.env.VITE_DEMO_MODE !== 'true') return authStore.defaultRoute
   if (!to.meta.roleCodes.includes(role)) return authStore.defaultRoute
   return true
 })

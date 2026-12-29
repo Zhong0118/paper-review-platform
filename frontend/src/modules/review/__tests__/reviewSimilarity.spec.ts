@@ -13,6 +13,31 @@ const report = { payload_hash: 'a'.repeat(64), rule_version: 'v2:corpus-fingerpr
   findings: [{ code: 'OWN_HISTORY_SIMILARITY', field: 'overallComment', start: 0, end: 6, severity: 'WARN', message: '本人历史相似片段', suggestion: null }] }
 beforeEach(() => { vi.resetAllMocks(); api.getReviewChecks.mockResolvedValue(report) })
 function panel() { return mount(ReviewCheckPanel, { props: { target: { kind: 'task', id: 'owned' }, payload } }) }
+
+it('shows the scope of topic checks, locates a warning and distinguishes missing evidence', async () => {
+  const relevance = { status: 'NO_SHARED_TERMS', pages_checked: 1, pages_total: 3, correction: false }
+  const finding = { code: 'REVIEW_TOPIC_MISMATCH', field: 'overallComment', start: 0, end: 2, message: '请核实研究主题' }
+  api.getReviewChecks.mockResolvedValue({ ...report, relevance, findings: [finding] })
+  const wrapper = panel()
+  async function check() {
+    await wrapper.get('[data-action="check-comments"]').trigger('click')
+    await flushPromises()
+  }
+  await check()
+  expect(wrapper.text()).toContain('1/3 页')
+  expect(wrapper.text()).toContain('评语主题待核对')
+  expect(wrapper.get('mark').text()).toBe('相同')
+  expect(wrapper.emitted('ack')!.at(-1)![0]).toBeNull()
+  await wrapper.get('[data-check-code="REVIEW_TOPIC_MISMATCH"]').setValue(true)
+  expect(wrapper.emitted('ack')!.at(-1)![0]).toMatchObject({ codes: ['REVIEW_TOPIC_MISMATCH'] })
+  api.getReviewChecks.mockResolvedValue({ ...report, relevance: { status: 'INSUFFICIENT_TERMS', correction: true }, findings: [] })
+  await check()
+  expect(wrapper.text()).toContain('更正时仅对照匿名题名')
+  expect(wrapper.text()).toContain('线索不足')
+  api.getReviewChecks.mockResolvedValue({ ...report, relevance: { status: 'UNAVAILABLE' }, findings: [] })
+  await check()
+  expect(wrapper.text()).toContain('未能核对主题')
+})
 it('shows own-history coverage, metric and current text without source navigation', async () => {
   const wrapper = panel()
   await wrapper.get('[data-action="check-comments"]').trigger('click'); await flushPromises()

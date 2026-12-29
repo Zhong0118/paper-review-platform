@@ -1,14 +1,16 @@
 <script setup lang="ts">
-import { beijingTime } from '@/api/taskTiming'
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
+import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import { onBeforeRouteLeave, onBeforeRouteUpdate, useRoute, useRouter } from 'vue-router'
 import BlindRail from '@/components/app/BlindRail.vue'
 import PageHeader from '@/components/app/PageHeader.vue'
 import StatusTag from '@/components/app/StatusTag.vue'
 import { useScenarioService } from '@/demo/serviceProvider'
 import { getReviewDraft, getReviewResult, getReviewRules, saveReviewDraft, submitFinalReview, type ReviewRule, type SavedReviewDraft } from '@/api/review'
-import { listExpertTasks } from '@/api/expertTasks'
-import type { ExpertTaskSummary, ReviewScoreInput } from '@/demo/types'
+import { getMaterials, listExpertTasks } from '@/api/expertTasks'
+import { apiErrorCode, apiStatus, isAccessDenied } from '@/api/errors'
+import { useReadingAccess } from '@/composables/useReadingAccess'
+import { toExpertTask, type ExpertTaskItem } from '../task'
+import { hasAllScores, type ReviewScoreDraft, type ReviewScoreInput } from '../scoring'
 import PortalLayout from '@/layouts/PortalLayout.vue'
 import { portalMenus } from '@/router/menus'
 import { useAuthStore } from '@/stores/auth'
@@ -18,22 +20,28 @@ import ReviewFormPane from '../components/ReviewFormPane.vue'
 import type { CheckAck } from '@/api/reviewChecks'
 import RealCorrectionPanel from '@/modules/result/components/RealCorrectionPanel.vue'
 import WorkspaceSplitter from '../components/WorkspaceSplitter.vue'
-import ExpertDemoScenarioController from '@/modules/expert-management/components/ExpertDemoScenarioController.vue'
 
 const router = useRouter()
 const route = useRoute()
 const auth = useAuthStore()
 const demoEnabled = import.meta.env.VITE_DEMO_MODE === 'true'
+const ExpertDemoScenarioController = demoEnabled
+  ? defineAsyncComponent(() => import('@/modules/expert-management/components/ExpertDemoScenarioController.vue'))
+  : null
 const service = demoEnabled ? useScenarioService() : null
 const demoDialogOpen = ref(false)
 
-const task = ref<ExpertTaskSummary | null>(null)
+const reviewForm = ref<InstanceType<typeof ReviewFormPane>>()
+const task = ref<ExpertTaskItem | null>(null)
 const locked = ref(true)
 const saving = ref(false)
+const saveUnconfirmed = ref(false)
 const notice = ref('')
 const loadError = ref('')
+const retryableLoad = ref(false)
+const finalAcknowledged = ref(false)
 /** 已保存草稿（刷新后由服务读回并回填表单；服务投影在 expert 视角下可见）。 */
-const draft = ref<ReviewScoreInput | null>(null)
+const draft = ref<ReviewScoreDraft | null>(null)
 const rule = ref<ReviewRule | null>(null)
 /** 自动保存指示（演示：保存动作成功后显示，2.4s 后淡出）。 */
 const autosaveVisible = ref(false)
@@ -67,31 +75,36 @@ async function loadDemo() {
 
 // Never store expert comments in browser storage. The queue belongs to this loaded identity/task.
 let revision = 0
-let attempt: ReviewScoreInput | null = null
+let attempt: ReviewScoreDraft | null = null
 let flight: Promise<boolean> | null = null
-const latest = shallowRef<ReviewScoreInput | null>(null)
+const latest = shallowRef<ReviewScoreDraft | null>(null)
 const conflict = ref(false)
 const compared = shallowRef<SavedReviewDraft | null>(null)
 const formKey = ref(0)
 let submitKey: { signature: string; key: string } | null = null
+let finalRequest: { receipt: Promise<unknown>; session: number } | null = null
 
 function unpackDraft(saved: SavedReviewDraft) {
   if (!Number.isSafeInteger(saved.revision) || saved.revision < 0)
     throw new Error('服务器未返回有效的草稿版本，请重新加载')
   const { revision: version, ...fields } = saved
   revision = version
-  return version ? fields as ReviewScoreInput : null
+  return version ? fields as ReviewScoreDraft : null
 }
 
 let loadGeneration = 0
-async function loadRealTask() {
-  const generation = ++loadGeneration
+let reviewFileId = ''
+const taskMessage = ref<HTMLElement>()
+function clearRealTask() {
+  loadGeneration++
+  reviewFileId = ''
   flight = null
   attempt = null
   latest.value = null
   conflict.value = false
   compared.value = null
   submitKey = null
+  finalRequest = null
   revision = 0
   task.value = null
   draft.value = null
@@ -99,13 +112,24 @@ async function loadRealTask() {
   locked.value = true
   loadError.value = ''
   notice.value = ''
+  retryableLoad.value = false
   autosaveVisible.value = false
   if (autosaveHideTimer !== null) clearTimeout(autosaveHideTimer)
   autosaveHideTimer = null
   saving.value = false
+  saveUnconfirmed.value = false
   pendingInput.value = null
+  pendingAck.value = undefined
+  submitDialogOpener.value = null
+  submitError.value = ''
   submitPending.value = false
   correctionOpen.value = false
+  showOriginal.value = false
+}
+
+async function loadRealTask() {
+  clearRealTask()
+  const generation = loadGeneration
   const id = route.query.task_id
   if (typeof id !== 'string' || !id) {
     loadError.value = '请从任务列表选择要评阅的任务。'
@@ -115,8 +139,14 @@ async function loadRealTask() {
     const rows = await listExpertTasks()
     if (generation !== loadGeneration) return
     const current = rows.find(row => row.id === id)
+    if (finalAcknowledged.value && current?.status === 'IN_REVIEW') {
+      retryableLoad.value = true
+      loadError.value = '任务状态尚未更新，请稍后重新加载。'
+      return
+    }
     if (!current || !['IN_REVIEW', 'SUBMITTED'].includes(current.status)) {
-      throw new Error('任务不存在或当前不可评阅，请返回任务列表。')
+      loadError.value = '任务不存在或当前不可评阅。'
+      return
     }
     const [loadedRule, saved] = await Promise.all([
       getReviewRules(id),
@@ -125,17 +155,11 @@ async function loadRealTask() {
     if (generation !== loadGeneration) return
     rule.value = loadedRule
     draft.value = current.status === 'SUBMITTED' ? saved as ReviewScoreInput : unpackDraft(saved as SavedReviewDraft)
-    task.value = {
-      id: current.id, status: current.status,
-      anonymousId: current.anonymous_id ?? current.id.slice(0, 8),
-      anonymousTitle: current.anonymous_title ?? '匿名论文',
-      discipline: { code: current.discipline_code ?? '', name: current.discipline_name ?? '' },
-      fee: 0, dueAt: beijingTime(current.deadline?.review_due_at), overdue: current.deadline?.overdue ?? false,
-      allowedActions: current.allowed_actions ?? [],
-    } as ExpertTaskSummary
+    task.value = toExpertTask(current)
     locked.value = current.status !== 'IN_REVIEW'
   } catch (err) {
-    if (generation === loadGeneration) {
+    if (generation === loadGeneration && !closeIfDenied(err)) {
+      retryableLoad.value = true
       loadError.value = err instanceof Error ? err.message : '任务加载失败。'
     }
   }
@@ -173,16 +197,59 @@ function showSaved() {
   autosaveHideTimer = setTimeout(() => { autosaveVisible.value = false }, 2400)
 }
 
-function edited(input: ReviewScoreInput) {
+function edited(input: ReviewScoreDraft) {
   pendingInput.value = null
   pendingAck.value = undefined
   latest.value = input
+  saveUnconfirmed.value = false
   autosaveVisible.value = false
   if (!conflict.value) notice.value = '有未保存的修改'
 }
 
-function markConflict(err: unknown) {
-  if ((err as { response?: { data?: {code?: string} } } | null)?.response?.data?.code !== 'VERSION_CONFLICT') return false
+async function closeUnavailableTask() {
+  const unsaved = !!latest.value
+  const id = task.value?.id
+  const pending = finalRequest
+  clearRealTask()
+  void nextTick(() => taskMessage.value?.focus())
+  if (!pending || !id || pending.session !== auth.sessionVersion) {
+    loadError.value = '任务状态或权限已变更，无法继续评阅。' + (unsaved ? '未确认的修改可能未保存。' : '')
+    return
+  }
+
+  // 提交生效也会收回阅读权限。先释放旧稿，回执落定后仅查询任务状态。
+  const generation = loadGeneration
+  const current = () => generation === loadGeneration && pending.session === auth.sessionVersion
+  notice.value = '论文读取权限已结束，正在核对提交状态。'
+  const acknowledged = await pending.receipt.then(() => true, () => false)
+  if (!current()) return
+  try {
+    const rows = await listExpertTasks()
+    if (!current()) return
+    if (rows.some(row => row.id === id && row.status === 'SUBMITTED')) {
+      notice.value = '评阅意见已提交，论文读取权限已结束。'
+    } else loadError.value = '论文读取权限已结束，请返回任务列表核对提交结果。'
+  } catch {
+    if (!current()) return
+    if (acknowledged) notice.value = '评阅意见已提交，暂时无法刷新任务状态。'
+    else loadError.value = '暂时无法读取任务状态，请返回任务列表核对提交结果。'
+  }
+}
+
+function closeIfDenied(err: unknown) {
+  if (demoEnabled) return false
+  if (apiErrorCode(err) !== 'STATE_TRANSITION_DENIED' && !isAccessDenied(err)) return false
+  closeUnavailableTask()
+  return true
+}
+
+function handleDraftError(err: unknown, submittedInput?: ReviewScoreInput) {
+  if (closeIfDenied(err)) return true
+  if (apiErrorCode(err) !== 'VERSION_CONFLICT') return false
+  if (submittedInput) {
+    latest.value = submittedInput
+    pendingInput.value = null
+  }
   conflict.value = true
   compared.value = null
   notice.value = '另一窗口已更新草稿，当前输入已保留。请核对服务器版本后再保存。'
@@ -196,15 +263,22 @@ function flushDraft(): Promise<boolean> {
   if (!id || !latest.value) return Promise.resolve(true)
   const generation = loadGeneration
   saving.value = true
+  saveUnconfirmed.value = false
   notice.value = '正在保存草稿'
   flight = (async () => {
     try {
       while (latest.value && generation === loadGeneration) {
         // A timeout may hide a committed write. Replay that exact snapshot before newer edits.
-        const input: ReviewScoreInput = attempt ?? latest.value
+        const input: ReviewScoreDraft = attempt ?? latest.value
         attempt = input
-        if (service) await service.saveReviewDraft(input)
-        else {
+        if (service) {
+          if (!hasAllScores(input)) {
+            attempt = null
+            notice.value = '演示模式需填完评分后才能保存'
+            return false
+          }
+          await service.saveReviewDraft(input)
+        } else {
           const receipt = await saveReviewDraft(id, input, revision)
           if (generation !== loadGeneration) return false
           if (receipt?.revision !== revision + 1) throw new Error('未收到有效的草稿保存回执')
@@ -218,21 +292,22 @@ function flushDraft(): Promise<boolean> {
       showSaved()
       return true
     } catch (err) {
-      if (generation === loadGeneration && !markConflict(err)) {
-        const status = (err as { response?: { status?: number } } | null)?.response?.status
+      if (generation === loadGeneration && !handleDraftError(err)) {
+        const status = apiStatus(err)
         // A definite validation rejection did not commit. Retry the corrected form, not invalid input.
         if (status === 422) attempt = null
-        notice.value = status === 422 ? '草稿校验未通过，请修改后重试保存。' : '保存未确认，当前输入已保留，请重试保存草稿。'
+        saveUnconfirmed.value = status !== 422
+        notice.value = saveUnconfirmed.value ? '保存未确认，输入已保留' : '草稿校验未通过，请修改后重试保存。'
       }
       return false
-    } finally {
-      if (generation === loadGeneration) { saving.value = false; flight = null }
     }
-  })()
+  })().finally(() => {
+    if (generation === loadGeneration) { saving.value = false; flight = null }
+  })
   return flight
 }
 
-function onManualSave(input: ReviewScoreInput) {
+function onManualSave(input: ReviewScoreDraft) {
   if (formLocked.value) return
   if (!latest.value) latest.value = input
   void flushDraft()
@@ -244,8 +319,8 @@ async function compareDraft() {
   try {
     const saved = await getReviewDraft(task.value.id)
     if (generation === loadGeneration) compared.value = saved
-  } catch {
-    if (generation === loadGeneration) notice.value = '未能读取服务器草稿，请重试核对。'
+  } catch (err) {
+    if (generation === loadGeneration && !closeIfDenied(err)) notice.value = '未能读取服务器草稿，请重试核对。'
   }
 }
 
@@ -264,17 +339,33 @@ function resolveConflict(keepLocal: boolean) {
   }
 }
 
+const correctionPanel = ref<InstanceType<typeof RealCorrectionPanel>>()
+const showOriginal = ref(false)
 function beforeUnload(event: BeforeUnloadEvent) {
-  if (latest.value || submitPending.value) { event.preventDefault(); event.returnValue = '' }
+  if (latest.value || submitPending.value || correctionPanel.value?.dirty || correctionPanel.value?.pending) { event.preventDefault(); event.returnValue = '' }
 }
 onMounted(() => window.addEventListener('beforeunload', beforeUnload))
 onBeforeUnmount(() => window.removeEventListener('beforeunload', beforeUnload))
-function guardLeave() { return submitPending.value ? false : flushDraft() }
-onBeforeRouteLeave(guardLeave)
+async function guardLeave(signingOut = false) {
+  if (submitPending.value) return false
+  if (correctionPanel.value && !correctionPanel.value.canLeave()) return false
+  if (await flushDraft()) return true
+  return signingOut && window.confirm('草稿尚未保存。确定放弃本页未保存的修改并退出登录吗？')
+}
+onBeforeRouteLeave(to => guardLeave(to.path === '/login'))
 onBeforeRouteUpdate((to, from) => to.query.task_id === from.query.task_id || guardLeave())
 
 // 最终提交：二次确认对话框（防重复：提交中与提交后均无再次入口）。
 const submitPending = ref(false)
+const { paused, concealed, retry } = useReadingAccess(
+  () => !demoEnabled && task.value?.status === 'IN_REVIEW' ? task.value : null,
+  async ({ id }, signal, reason) => {
+    const materials = await getMaterials(id, signal, reason)
+    return materials.task_id === id && materials.files.some(file =>
+      file.purpose === 'anonymous' && (!reviewFileId || file.file_id === reviewFileId))
+  },
+  closeUnavailableTask,
+)
 const submitDialog = ref<HTMLElement | null>(null)
 const submitDialogOpener = ref<HTMLElement | null>(null)
 const submitError = ref('')
@@ -291,7 +382,7 @@ async function requestSubmit(input: ReviewScoreInput, ack?: CheckAck) {
   }
   await nextTick()
   submitDialog.value
-    ?.querySelector<HTMLElement>('[data-action="confirm-submit-review"]')
+    ?.querySelector<HTMLElement>('[data-action="cancel-submit-review"]')
     ?.focus()
 }
 
@@ -299,8 +390,9 @@ function cancelSubmit() {
   if (submitPending.value) return
   pendingInput.value = null
   submitError.value = ''
-  void nextTick().then(() => submitDialogOpener.value?.focus())
+  const opener = submitDialogOpener.value
   submitDialogOpener.value = null
+  void nextTick(() => opener?.focus())
 }
 
 function handleSubmitKeydown(event: KeyboardEvent) {
@@ -345,7 +437,13 @@ async function confirmSubmit() {
     else {
       const signature = JSON.stringify([input, pendingAck.value, revision])
       if (submitKey?.signature !== signature) submitKey = { signature, key: crypto.randomUUID() }
-      await submitFinalReview(id, input, pendingAck.value, revision, submitKey.key)
+      const receipt = submitFinalReview(id, input, pendingAck.value, revision, submitKey.key)
+      finalRequest = { receipt, session: auth.sessionVersion }
+      try {
+        await receipt
+        if (generation === loadGeneration) finalAcknowledged.value = true
+      }
+      finally { if (generation === loadGeneration) finalRequest = null }
     }
     if (generation !== loadGeneration) return
     const refreshGeneration = loadGeneration + (demoEnabled ? 0 : 1)
@@ -353,12 +451,19 @@ async function confirmSubmit() {
     if (loadGeneration !== refreshGeneration || task.value?.id !== id) return
     pendingInput.value = null
     submitPending.value = false
-    notice.value = '最终意见已提交并锁定。'
+    if (demoEnabled) notice.value = '最终意见已提交并锁定。'
   } catch (err) {
     if (generation === loadGeneration) {
-      if (!demoEnabled && markConflict(err)) { latest.value = input; pendingInput.value = null }
-      submitError.value = err instanceof Error ? err.message : '最终提交失败，请稍后重试。'
       submitPending.value = false
+      if (apiErrorCode(err) === 'CHECK_ACK_REQUIRED') {
+        pendingInput.value = null
+        pendingAck.value = undefined
+        submitDialogOpener.value = null
+        await nextTick()
+        if (generation === loadGeneration) reviewForm.value?.requireRecheck()
+        return
+      }
+      if (!handleDraftError(err, input)) submitError.value = err instanceof Error ? err.message : '最终提交失败，请稍后重试。'
     }
   }
 }
@@ -393,8 +498,9 @@ function cancelCorrection() {
   if (correctionPending.value) return
   correctionOpen.value = false
   correctionError.value = ''
-  void nextTick().then(() => correctionDialogOpener.value?.focus())
+  const opener = correctionDialogOpener.value
   correctionDialogOpener.value = null
+  void nextTick(() => opener?.focus())
 }
 
 function handleCorrectionKeydown(event: KeyboardEvent) {
@@ -440,12 +546,15 @@ async function confirmCorrection() {
     correctionPending.value = false
   }
 }
-watch([() => route.query.task_id, () => auth.user?.id, () => auth.user?.tenantId, () => auth.user?.role], () => { if (!demoEnabled) void loadRealTask() }, { immediate: true, flush: 'sync' })
+watch([() => route.query.task_id, () => auth.user?.id, () => auth.user?.tenantId, () => auth.user?.role, () => auth.sessionVersion], () => {
+  finalAcknowledged.value = false
+  if (!demoEnabled) void loadRealTask()
+}, { immediate: true, flush: 'sync' })
 </script>
 
 <template>
   <PortalLayout
-    :menu-items="portalMenus('expert', demoEnabled)"
+    :menu-items="demoEnabled ? portalMenus('expert', true) : []"
     active-path="/expert/review"
     context-label="专家端 · 双盲评阅"
     :user-name="useAuthStore().user?.displayName ?? '周明远教授'"
@@ -453,11 +562,12 @@ watch([() => route.query.task_id, () => auth.user?.id, () => auth.user?.tenantId
   >
     <div class="workspace-page">
       <ExpertDemoScenarioController
+        v-if="ExpertDemoScenarioController"
         :enabled="demoEnabled"
         @changed="reloadWorkspaceProjection"
         @reset-dialog-change="demoDialogOpen = $event"
       />
-      <PageHeader
+      <PageHeader v-if="demoEnabled"
         eyebrow="PAGE-010 · REVIEW WORKSPACE"
         title="在线评阅"
         description="左侧阅读匿名论文，右侧填写六维评分与评语；逾期任务仍可保存与提交，提交后整页只读。"
@@ -466,25 +576,33 @@ watch([() => route.query.task_id, () => auth.user?.id, () => auth.user?.tenantId
           <StatusTag v-if="task" :status="task.status" :overdue="overdue" />
         </template>
       </PageHeader>
-      <p v-if="task" class="task-context">{{ task.anonymousId }} · {{ task.anonymousTitle }}</p>
-      <p v-if="!demoEnabled && task?.dueAt" data-review-deadline>评阅截止：{{ task.dueAt }}（北京时间）</p>
-      <p v-if="!demoEnabled && rule" data-review-rule>评审规则 {{ rule.version }} · {{ rule.dimensions.length }} 维 · {{ rule.dimensions.reduce((sum, item) => sum + item.max_score, 0) }} 分</p>
-      <BlindRail
+      <header v-else class="review-heading">
+        <RouterLink v-if="!loadError" to="/expert/tasks">返回我的任务</RouterLink>
+        <h1>{{ task?.anonymousTitle || '在线评阅' }}</h1>
+        <StatusTag v-if="task" :status="task.status" :overdue="overdue" />
+        <p v-if="task && rule" class="review-meta">
+          <span>匿名任务 {{ task.anonymousId }}</span>
+          <span data-review-rule>评审规则 {{ rule.version }} · {{ rule.dimensions.length }} 维 · {{ rule.dimensions.reduce((sum, item) => sum + item.max_score, 0) }} 分</span>
+          <span v-if="task.dueAt" data-review-deadline>评阅截止 {{ task.dueAt }}（北京时间）</span>
+        </p>
+      </header>
+      <p v-if="demoEnabled && task" class="task-context">{{ task.anonymousId }} · {{ task.anonymousTitle }}</p>
+      <BlindRail v-if="demoEnabled"
         :audience="submitted ? '本人正式评阅意见' : '匿名版论文材料与本人评阅意见'"
         hidden-from="作者、导师身份、其他专家意见与论文原始版"
-        :stage="!task ? '未选择任务' : submitted ? '已提交 · 只读' : '评阅中'"
+        :stage="!demoEnabled ? undefined : !task ? '未选择任务' : submitted ? '已提交 · 只读' : '评阅中'"
       />
-      <p v-if="overdue" class="overdue-warning" data-overdue-warning role="alert">
+      <p v-if="overdue && !submitted" class="overdue-warning" data-overdue-warning role="alert">
         {{ demoEnabled ? '本任务已逾期，逾期标记不会因保存或提交自动取消；请尽快完成评阅并提交。' : '本任务已超过评阅截止时间，仍可保存草稿或提交正式意见。' }}
       </p>
-      <p v-if="notice" class="notice" role="status">{{ notice }}</p>
-      <Transition name="draft-version"><section v-if="conflict" class="draft-version" aria-label="核对草稿版本">
+      <p v-if="demoEnabled && notice" class="notice" role="status">{{ notice }}</p>
+      <Transition name="draft-version"><section v-if="conflict" id="review-conflict" tabindex="-1" class="draft-version" aria-label="核对草稿版本">
         <button type="button" data-action="compare-review-draft" @click="compareDraft">查看服务器草稿</button>
         <template v-if="compared">
           <p>服务器版本 {{ compared.revision }} · 请与下方当前输入逐项核对</p>
           <dl class="compared-draft">
             <template v-for="dimension in rule?.dimensions" :key="dimension.key">
-              <dt>{{ dimension.label }}</dt><dd>{{ compared[dimension.key] }}　{{ compared.evaluations?.[dimension.key] }}</dd>
+              <dt>{{ dimension.label }}</dt><dd>{{ compared[dimension.key] ?? '待填' }}　{{ compared.evaluations?.[dimension.key] }}</dd>
             </template>
             <dt>评审结论</dt><dd>{{ compared.recommendation }}</dd>
             <dt>总体评价</dt><dd>{{ compared.overallComment }}</dd>
@@ -496,47 +614,81 @@ watch([() => route.query.task_id, () => auth.user?.id, () => auth.user?.tenantId
           <button type="button" @click="resolveConflict(false)">放弃当前输入，采用服务器版本</button>
         </template>
       </section></Transition>
-      <p v-if="loadError" class="load-error" role="alert">{{ loadError }}
-        <button v-if="!demoEnabled && route.query.task_id" type="button" data-action="retry-review-rules" @click="loadRealTask">重新加载</button>
-        <RouterLink to="/expert/tasks">返回任务列表</RouterLink>
+      <p v-if="loadError || (!demoEnabled && !task)" ref="taskMessage" tabindex="-1"
+        :class="{ 'load-error': loadError }" :role="loadError ? 'alert' : 'status'">
+        <span v-if="finalAcknowledged">评阅意见已提交。{{ loadError || '正在读取正式结果…' }}</span>
+        <span v-else>{{ loadError || notice || '正在加载评阅任务…' }}</span>
+        <button v-if="retryableLoad" type="button" data-action="retry-review-rules" @click="loadRealTask">重新加载</button>
+        <RouterLink v-if="loadError" to="/expert/tasks">返回任务列表</RouterLink>
       </p>
-      <p v-if="autosaveVisible" class="autosave-indicator" data-autosave role="status">
+      <p v-if="demoEnabled && autosaveVisible" class="autosave-indicator" data-autosave role="status">
         {{ demoEnabled ? '已自动保存草稿（本地演示存储）' : '草稿已保存至服务器' }}
       </p>
 
-      <WorkspaceSplitter>
+      <button v-if="correctionPanel?.editing" type="button" data-show-original
+        :aria-expanded="showOriginal" @click="showOriginal = !showOriginal">
+        {{ showOriginal ? '收起原评阅意见' : '查看原评阅意见' }}
+      </button>
+      <WorkspaceSplitter v-if="(demoEnabled || task) && (!correctionPanel?.editing || showOriginal)"
+        :reading="!demoEnabled && task?.status === 'IN_REVIEW'" :submitted="!demoEnabled && submitted">
         <template #document>
           <AnonymousDocumentPane v-if="demoEnabled" :task="task" />
-          <RealAnonymousDocumentPane v-else-if="task?.status === 'IN_REVIEW'" :key="task.id" :task-id="task.id" />
-          <p v-else-if="submitted">评阅已提交，论文读取权限已结束；右侧为本人正式意见。</p>
+          <p v-else-if="paused" class="load-error" role="alert">
+            暂时无法确认阅读权限，已暂停显示论文
+            <button type="button" @click="retry">重新验证</button>
+          </p>
+          <RealAnonymousDocumentPane v-else-if="task?.status === 'IN_REVIEW'" :key="task.id" :task-id="task.id"
+            :style="{ visibility: concealed ? 'hidden' : undefined }"
+            @opened="reviewFileId = $event" @denied="closeUnavailableTask" />
+          <p v-else-if="submitted" class="notice final-status" role="status">
+            <span>正式意见已锁定，论文读取权限已结束</span>
+            <a href="#review-corrections">{{ correctionPanel?.editing ? '返回更正' : '更正申请与记录' }}</a>
+          </p>
         </template>
         <template #form>
-          <ReviewFormPane
+          <ReviewFormPane ref="reviewForm"
             v-if="task && (demoEnabled || rule)"
             :key="`${task.id}:${formKey}`"
             :check-target="demoEnabled ? undefined : { kind: 'task', id: task.id }"
+            :anonymous-id="demoEnabled ? undefined : task.anonymousId"
             @edited="edited"
+            @check-error="closeIfDenied"
             :dimensions="demoEnabled ? undefined : rule?.dimensions"
             :locked="formLocked"
+            :submitted="submitted"
             :saving="saving"
             :draft="draft"
             @save="onManualSave"
             @autosave="flushDraft"
             @submit="requestSubmit"
             @exit="exitToTasks"
-          />
+          >
+            <template v-if="!demoEnabled && !submitted" #status>
+              <div class="save-state" role="status">
+                <a href="#review-document">返回论文</a>
+                <button type="button" @click="reviewForm?.jumpTo('scores')">评分</button>
+                <button type="button" data-jump-comment @click="reviewForm?.jumpTo('comment')">评语</button>
+                <a v-if="conflict" href="#review-conflict">{{ notice }} 核对版本</a>
+                <span v-else-if="saveUnconfirmed" class="retry-save">
+                  {{ notice }}
+                  <button type="button" data-action="retry-draft" @click="flushDraft">重试保存</button>
+                </span>
+                <span v-else>{{ notice || (draft ? '已载入服务器草稿' : '输入后自动保存') }}</span>
+              </div>
+            </template>
+          </ReviewFormPane>
         </template>
       </WorkspaceSplitter>
 
-      <RealCorrectionPanel v-if="!demoEnabled && submitted && task" :key="task.id" mode="expert" :task-id="task.id" :dimensions="rule?.dimensions" />
+      <RealCorrectionPanel v-if="!demoEnabled && submitted && task" id="review-corrections" tabindex="-1"
+        ref="correctionPanel" :key="task.id" mode="expert" :task-id="task.id" :dimensions="rule?.dimensions"
+        @current-result="draft = $event" />
 
-      <section v-if="submitted && task" class="post-submit">
+      <section v-if="demoEnabled && submitted && task" class="post-submit">
         <h3>提交完成</h3>
-        <p v-if="demoEnabled">最终意见已提交并锁定，只能查看，不能再次编辑。如发现评分或评语有误，可申请更正；提交后原版本保留，更正需平台审批。</p>
-        <p v-else>以下为本人正式提交的评阅意见，只能查看，不能再次编辑。</p>
+        <p>最终意见已提交并锁定，只能查看，不能再次编辑。如发现评分或评语有误，可申请更正；提交后原版本保留，更正需平台审批。</p>
         <button
           type="button"
-          v-if="demoEnabled"
           data-action="open-correction-dialog"
           :disabled="task.correctionPending"
           @click="openCorrectionDialog"
@@ -558,8 +710,14 @@ watch([() => route.query.task_id, () => auth.user?.id, () => auth.user?.tenantId
           @keydown="handleSubmitKeydown"
         >
           <h2 id="submit-dialog-title">确认最终提交评阅意见？</h2>
+          <div v-if="!demoEnabled && rule && task" class="submit-summary">
+            <strong>{{ task.anonymousTitle }}</strong>
+            <span>总分 {{ rule.dimensions.reduce((sum, d) => sum + pendingInput![d.key], 0) }} 分</span>
+            <span>{{ pendingInput.recommendation?.trim() || '未填写评审建议' }}</span>
+          </div>
+          <p v-if="rule?.dimensions.some(d => pendingInput![d.key] === 0)">存在 0 分项，请确认没有遗漏评分</p>
           <p>
-            提交后评阅意见即时生效并整页锁定，不能再次编辑。请确认六维评分、总体评价与评审结论均已完整填写。
+            请核对六项评分和评语。提交后评阅意见立即生效，无法直接编辑。
           </p>
           <p v-if="submitError" class="action-dialog__error" role="alert">{{ submitError }}</p>
           <footer>
@@ -634,6 +792,19 @@ watch([() => route.query.task_id, () => auth.user?.id, () => auth.user?.tenantId
 </template>
 
 <style scoped>
+[data-show-original] {color:var(--color-primary);cursor:pointer;justify-self:start;padding:.5rem 0}
+.review-heading { display: flex; align-items: center; flex-wrap: wrap; gap: .45rem 1rem; }
+.review-heading h1 { flex: 1 1 16rem; font: 650 1.25rem/1.45 var(--font-display); overflow-wrap: anywhere; }
+.review-heading a, .save-state a { color: var(--color-primary); font-size: .8125rem; }
+.save-state button { cursor:pointer; color:var(--color-primary) }
+.review-heading a:hover, .save-state :is(a,button):hover { text-decoration: underline; }
+.review-meta, .save-state { flex-basis: 100%; display: flex; flex-wrap: wrap; gap: .25rem 1rem; color: #53636f; font-size: .8125rem; }
+.save-state { justify-content: space-between; align-items: baseline; }
+.save-state .retry-save { color: #814610; font-weight: 600; }
+.retry-save button { margin-left: .4rem; text-decoration: underline; text-underline-offset: .2em; }
+.draft-version { padding: 1rem; border-left: 3px solid var(--color-warning); background: white; }
+.draft-version button { color: var(--color-primary); }
+
 .draft-version { display: grid; gap: .6rem; justify-items: start; }
 .draft-version-enter-active, .draft-version-leave-active, .draft-version button { transition: opacity .18s, transform .18s; }
 .draft-version-enter-from, .draft-version-leave-to { opacity: 0; transform: translateY(-3px); }
@@ -668,6 +839,9 @@ watch([() => route.query.task_id, () => auth.user?.id, () => auth.user?.tenantId
   font-size: 0.72rem;
 }
 
+.final-status { display: flex; flex-wrap: wrap; justify-content: space-between; gap: .4rem; font-size: .8125rem; }
+.final-status a { color: var(--color-primary); text-decoration: underline; text-underline-offset: .2em; }
+
 .autosave-indicator {
   margin: 0;
   padding: 0.5rem 0.75rem;
@@ -677,11 +851,22 @@ watch([() => route.query.task_id, () => auth.user?.id, () => auth.user?.tenantId
 }
 
 .load-error {
+  display: flex;
+  align-items: center;
+  gap: .45rem 1rem;
+  flex-wrap: wrap;
   margin: 0;
   padding: 0.6rem 0.75rem;
   background: #fbeaea;
   color: #b03232;
-  font-size: 0.72rem;
+  font-size: .875rem;
+}
+.load-error :is(button, a) {
+  cursor: pointer;
+  color: var(--color-primary);
+  text-decoration: underline;
+  text-underline-offset: .2em;
+  padding-block: .35rem;
 }
 
 .post-submit {
@@ -738,12 +923,26 @@ watch([() => route.query.task_id, () => auth.user?.id, () => auth.user?.tenantId
 .action-dialog {
   display: grid;
   width: min(30rem, 100%);
+  min-width: 0;
+  max-height: calc(100dvh - 2rem);
+  overflow: auto;
+  overflow-wrap: anywhere;
   gap: 1rem;
   padding: 1.25rem;
   border-radius: 0.5rem;
   background: #fff;
   box-shadow: 0 0.5rem 2rem rgb(13 43 71 / 35%);
 }
+
+.submit-summary {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .5rem 1rem;
+  font-size: .9375rem;
+  line-height: 1.5;
+}
+.submit-summary strong { width: 100%; }
+.submit-summary span { color: var(--color-primary); font-weight: 600; }
 
 .action-dialog h2,
 .action-dialog p {

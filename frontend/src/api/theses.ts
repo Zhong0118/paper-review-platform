@@ -7,17 +7,22 @@ export interface ThesisFileRef {
   file_id: string
   purpose: string
   filename: string
+  requires_reupload_for_transform?: boolean
 }
 
 export interface ThesisDetail {
   id: string
+  updated_at?: string
   stage: string
   version: number
   return_reason: string | null
+  dispatch_confirmed?: boolean
+  publication?: { publication_no: number; correction_pending: boolean } | null
   draft_eligibility_status?: string | null
   allowed_actions: string[]
   anonymization: SensitiveReport
   current_version: {
+    version_no?: number
     content_revision?: string
     school_program?: SavedProgram|null
     id: string
@@ -29,7 +34,7 @@ export interface ThesisDetail {
     is_editable: boolean
     files: ThesisFileRef[]
   } | null
-  recent_events: Array<{ action: string; from_stage: string | null; to_stage: string; reason: string | null }>
+  recent_events: Array<{ created_at?: string; action: string; from_stage: string | null; to_stage: string; reason: string | null }>
   student?: {
     name: string
     student_no: string
@@ -55,20 +60,23 @@ export function listTheses(scope?: TimeScope, report?: TimeScopeReporter) {
   return scope === undefined ? httpApi.get<ThesisDetail[]>('/theses') : httpApi.get<ThesisDetail[]>('/theses', scopeOptions(scope, report))
 }
 
-export function getThesis(id: string) {
-  return httpApi.get<ThesisDetail>(`/theses/${id}`)
+export function getThesis(id: string, options?: RequestOptions) {
+  return httpApi.get<ThesisDetail>(`/theses/${id}`, options)
 }
 
-export function createThesis(payload: DraftPayload) {
-  return httpApi.post<ThesisDetail>('/theses', payload)
+export function createThesis(payload: DraftPayload & { expected_batch_id: string }) {
+  return httpApi.post<ThesisDetail>('/theses', payload, { handlesConflict: true })
 }
 
 export function patchThesis(id: string, payload: DraftPayload & {expected_content_revision:string}) {
   return httpApi.patch<ThesisDetail>(`/theses/${id}`, payload)
 }
 
-export function deleteThesis(id: string) {
-  return httpApi.delete(`/theses/${id}`)
+export function deleteThesis(id: string, revision: string) {
+  return httpApi.delete(`/theses/${id}`, {
+    headers: { 'If-Draft-Revision': revision },
+    handlesConflict: true,
+  })
 }
 
 export function submitThesis(id: string, version: number, expectedContentRevision: string, options?: RequestOptions) {

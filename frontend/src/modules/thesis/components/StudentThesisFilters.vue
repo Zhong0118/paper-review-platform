@@ -51,7 +51,7 @@ const statNames = {
         data-search-theses
         type="search"
         :value="search"
-        placeholder="题目、盲审编号或专业"
+        placeholder="题目、论文编号、批次或专业"
         @input="emit('update:search', ($event.target as HTMLInputElement).value)"
       />
     </label>

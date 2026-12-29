@@ -16,8 +16,9 @@ from app.modules.dispatch.models import ReviewRound, ExpertTask
 from app.modules.files.models import FileObject
 from app.modules.user.models import User, TenantUserMembership
 from tests.test_file_concurrency import independent_sessions, wait_for_db_lock
-from tests.helpers import login, auth, create_draft, attach_files, ready_thesis, submit_current_draft
-from tests.test_dispatch import expert_id
+from tests.helpers import (
+    assignment_payload, login, auth, create_draft, attach_files, ready_thesis, submit_current_draft, confirm_current_report,
+)
 from tests.test_review import VALID_DRAFT
 
 EDIT = theses.DraftInput(title='更新标题', abstract='更新摘要', discipline_code='0835', discipline_name='软件工程', keywords=['测试'])
@@ -83,14 +84,33 @@ async def test_submit_freezes_latest_metadata_after_patch(independent_sessions):
 
 
 @pytest.mark.asyncio
+async def test_delete_requires_the_draft_snapshot_shown_at_confirmation(independent_sessions):
+    _, client = independent_sessions
+    student, draft = await draft_with_files(client)
+    url = '/api/v1/theses/' + draft['id']
+    saved = await client.patch(url, headers=auth(student), json=edit_for(draft).model_dump())
+    assert saved.status_code == 200
+    old = {**auth(student), 'If-Draft-Revision': draft['current_version']['content_revision']}
+    conflict = await client.delete(url, headers=old)
+    assert conflict.status_code == 409 and conflict.json()['code'] == 'VERSION_CONFLICT'
+    assert (await client.delete(url, headers=auth(student))).status_code == 422
+    current = (await client.get(url, headers=auth(student))).json()['data']['current_version']
+    assert current['title'] == EDIT.title and current['files'] == draft['current_version']['files']
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize('with_files', [False, True])
 async def test_delete_pristine_draft_preserves_files_and_allows_new_draft(independent_sessions, with_files):
     sessions, client = independent_sessions
     student = await login(client, 'student.lin', get_settings().seed_password)
     draft = await create_draft(client, student)
+    revision = draft['current_version']['content_revision']
     if with_files:
-        await attach_files(client, student, draft['id'])
-    res = await client.delete(f"/api/v1/theses/{draft['id']}", headers=auth(student))
+        revision = await attach_files(client, student, draft['id'])
+        stale = await client.delete(f"/api/v1/theses/{draft['id']}",
+                                    headers={**auth(student), 'If-Draft-Revision': draft['current_version']['content_revision']})
+        assert stale.status_code == 409 and stale.json()['code'] == 'VERSION_CONFLICT'
+    res = await client.delete(f"/api/v1/theses/{draft['id']}", headers={**auth(student), 'If-Draft-Revision': revision})
     assert res.status_code == 200, res.text
     assert (await client.get(f"/api/v1/theses/{draft['id']}", headers=auth(student))).status_code == 404
     async with sessions() as session:
@@ -117,6 +137,9 @@ async def test_withdraw_retires_old_round_and_resubmission_uses_new_version(inde
     sessions, client = independent_sessions
     student, school, thesis = await confirmed_round(client)
     tid = thesis['id']
+    platform = await login(client, 'platform.chen', get_settings().seed_password)
+    assign_url = f'/api/v1/platform-review/theses/{tid}:assign'
+    original = await assignment_payload(client, platform, tid, 'expert.zhou')
     withdrawn = await client.post(f'/api/v1/theses/{tid}:withdraw', headers=auth(student), json={'version': thesis['version'], 'reason': '修改'})
     assert withdrawn.status_code == 200, withdrawn.text
     draft = withdrawn.json()['data']
@@ -124,9 +147,7 @@ async def test_withdraw_retires_old_round_and_resubmission_uses_new_version(inde
     assert progress['items'] == []
     assert progress['totals']['waiting'] == 0
     assert draft['current_version']['id'] != thesis['current_version']['id']
-    assert (await client.delete(f'/api/v1/theses/{tid}', headers=auth(student))).status_code == 409
-    platform = await login(client, 'platform.chen', get_settings().seed_password)
-    eid = await expert_id(client, platform, tid, 'zhou')
+    assert (await client.delete(f'/api/v1/theses/{tid}', headers={**auth(student), 'If-Draft-Revision': draft['current_version']['content_revision']})).status_code == 409
     async with sessions() as session:
         old = await session.get(ReviewRound, UUID(thesis['round']['id']))
         assert old.status == 'CANCELLED'
@@ -134,14 +155,18 @@ async def test_withdraw_retires_old_round_and_resubmission_uses_new_version(inde
         assert (await session.get(ThesisVersion, old.thesis_version_id)).is_editable is False
     submitted = await submit_current_draft(client, f'/api/v1/theses/{tid}:submit', headers=auth(student), json={'version': draft['version']})
     assert submitted.status_code == 200, submitted.text
-    ready = await client.post(f'/api/v1/school-review/theses/{tid}:confirm-anonymization', headers=auth(school), json={'version': submitted.json()['data']['version'], 'decision': 'PASS'})
+    ready = await confirm_current_report(client, f'/api/v1/school-review/theses/{tid}:confirm-anonymization', headers=auth(school), json={'version': submitted.json()['data']['version'], 'decision': 'PASS'})
     assert ready.status_code == 200, ready.text
-    premature = await client.post(f'/api/v1/platform-review/theses/{tid}:assign', headers=auth(platform), json={'expert_id': eid})
+    current = await assignment_payload(client, platform, tid, 'expert.zhou')
+    premature = await client.post(assign_url, headers=auth(platform), json=current)
     assert premature.status_code == 409, premature.text
     confirmed = await client.post(f'/api/v1/school-review/theses/{tid}:confirm-dispatch', headers=auth(school), json={'version': ready.json()['data']['version']})
     assert confirmed.status_code == 200, confirmed.text
     assert confirmed.json()['data']['round']['round_no'] == 2
-    assigned = await client.post(f'/api/v1/platform-review/theses/{tid}:assign', headers=auth(platform), json={'expert_id': eid})
+    assert original['expected_thesis_version'] != current['expected_thesis_version']
+    stale = await client.post(assign_url, headers=auth(platform), json=original)
+    assert stale.status_code == 409 and stale.json()['code'] == 'VERSION_CONFLICT', stale.text
+    assigned = await client.post(assign_url, headers=auth(platform), json=current)
     assert assigned.status_code == 200, assigned.text
     task = assigned.json()['data']['task']['id']
     expert = await login(client, 'expert.zhou', get_settings().seed_password)
@@ -170,9 +195,9 @@ async def test_thesis_writes_serialize_on_same_row(independent_sessions, winner)
         pid = (await second.execute(text('SELECT pg_backend_pid()'))).scalar_one()
         if winner == 'submit':
             await theses.submit(first, user, tid, draft['version'], None, draft['current_version']['content_revision'])
-            operation = theses.delete_draft(second, user, tid)
+            operation = theses.delete_draft(second, user, tid, draft['current_version']['content_revision'])
         elif winner == 'delete':
-            await theses.delete_draft(first, user, tid)
+            await theses.delete_draft(first, user, tid, draft['current_version']['content_revision'])
             operation = theses.submit(second, user, tid, draft['version'], None, draft['current_version']['content_revision'])
         else:
             saved = await theses.patch_draft(first, user, tid, edit_for(draft))
@@ -204,7 +229,8 @@ async def test_first_assignment_and_withdraw_cannot_both_succeed(independent_ses
     sessions, client = independent_sessions
     _, _, draft = await confirmed_round(client)
     platform = await login(client, 'platform.chen', get_settings().seed_password)
-    eid = UUID(await expert_id(client, platform, draft['id'], 'zhou'))
+    assignment = await assignment_payload(client, platform, draft['id'], 'expert.zhou')
+    eid = UUID(assignment.pop('expert_id'))
     async with sessions() as first, sessions() as second:
         student = await actor(first, 'student.lin', 'student')
         admin = await actor(first, 'platform.chen', 'platform_reviewer')
@@ -212,11 +238,11 @@ async def test_first_assignment_and_withdraw_cannot_both_succeed(independent_ses
         tid = stale.id
         pid = (await second.execute(text('SELECT pg_backend_pid()'))).scalar_one()
         if winner == 'assign':
-            await dispatch.assign(first, admin, tid, eid, None)
+            await dispatch.assign(first, admin, tid, eid, None, **assignment)
             operation = theses.withdraw(second, student, tid, draft['version'], '修改')
         else:
             await theses.withdraw(first, student, tid, draft['version'], '修改')
-            operation = dispatch.assign(second, admin, tid, eid, None)
+            operation = dispatch.assign(second, admin, tid, eid, None, **assignment)
         pending = asyncio.create_task(operation)
         try:
             await wait_for_db_lock(sessions, pid)
@@ -261,6 +287,6 @@ async def test_foreign_student_cannot_modify_or_delete_draft(independent_session
     other = await login(client, 'other.student', get_settings().seed_password)
     url = f"/api/v1/theses/{draft['id']}"
     assert (await client.patch(url, headers=auth(other), json=edit_for(draft).model_dump())).status_code == 404
-    assert (await client.delete(url, headers=auth(other))).status_code == 404
+    assert (await client.delete(url, headers={**auth(other), 'If-Draft-Revision': draft['current_version']['content_revision']})).status_code == 404
     async with sessions() as session:
         assert (await session.get(Thesis, UUID(draft['id']))).stage == 'DRAFT'

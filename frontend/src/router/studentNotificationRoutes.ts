@@ -16,11 +16,13 @@ export const studentNotificationRoutes: RouteRecordRaw[] = [
   {
     path: '/notifications',
     name: '消息通知',
-    component: () => import('@/modules/shared/pages/NotificationCenterPage.vue'),
+    component: () => import.meta.env.VITE_DEMO_MODE === 'true'
+      ? import('@/modules/shared/pages/NotificationCenterPage.vue')
+      : Promise.reject(new Error('消息通知仅在演示模式可用')),
     meta: {
       roleCodes: ['student', 'supervisor', 'school_reviewer', 'platform_reviewer', 'expert'],
       layout: 'portal',
-      pageId: 'PAGE-015',
+      demoOnly: true, pageId: 'PAGE-015',
     },
   },
 ]

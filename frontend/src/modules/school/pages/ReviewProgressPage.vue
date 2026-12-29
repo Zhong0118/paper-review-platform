@@ -1,17 +1,21 @@
 <script setup lang="ts">
-import { deadlineLabel } from "@/api/taskTiming"
-import TimeScopeSelect from '@/components/app/TimeScopeSelect.vue'
+import QueueToolbar from '@/components/app/QueueToolbar.vue'
+import ColumnPreferences from '@/components/app/ColumnPreferences.vue'
+import { useColumnPreferences } from '@/composables/useColumnPreferences'
 import { useTimeScope } from '@/composables/useTimeScope'
 import { useOperationsDashboard } from '@/composables/useOperationsDashboard'
 import type { StatusFilter } from '@/api/dashboard'
-import { onMounted, ref, watch, onBeforeUnmount } from 'vue'
+import { computed, onMounted, ref, watch, onBeforeUnmount } from 'vue'
 
 import BlindRail from '@/components/app/BlindRail.vue'
 import PageHeader from '@/components/app/PageHeader.vue'
-import StatusTag from '@/components/app/StatusTag.vue'
+import { batchLabels } from '../batches'
+import { progressFilters } from '../queueNavigation'
+import { useRouter } from 'vue-router'
+import ProgressTable from '../components/ProgressTable.vue'
 import ScenarioStageRibbon from '@/components/app/ScenarioStageRibbon.vue'
 import { useScenarioService } from '@/demo/serviceProvider'
-import { schoolProgressList, type SchoolProgressList, type SchoolProgressRow } from '@/api/dispatch'
+import { schoolProgressList, type SchoolProgressList } from '@/api/dispatch'
 import type { DemoScenarioSnapshot } from '@/demo/types'
 import PortalLayout from '@/layouts/PortalLayout.vue'
 import { portalMenus } from '@/router/menus'
@@ -27,6 +31,14 @@ const dashboard = useOperationsDashboard(false, timeScope)
 const demoEnabled = import.meta.env.VITE_DEMO_MODE === 'true'
 const service = demoEnabled ? useScenarioService() : null
 const authStore = useAuthStore()
+const preferences = useColumnPreferences('school-progress', 1, [
+  { id: 'thesis', label: '论文题名', required: true, defaultVisible: true },
+  { id: 'student', label: '学生', required: false, defaultVisible: true },
+  { id: 'stage', label: '评审阶段', required: false, defaultVisible: true },
+  { id: 'tasks', label: '任务化名与进度', required: false, defaultVisible: true },
+  { id: 'actions', label: '操作', required: true, defaultVisible: true },
+], () => demoEnabled ? null : authStore.user)
+const router = useRouter()
 const sendingId = ref('')
 const notice = ref('')
 const snapshot = ref<DemoScenarioSnapshot | null>(null)
@@ -37,20 +49,47 @@ const gateRows: GateRow[] = [
   { id: 'thesis-0053', title: '区域数字治理能力评价研究', anonymousId: 'HY-2026-0053', status: 'FAIL', finding: '致谢页包含导师姓名，必须替换匿名版' },
 ]
 const gateLabels: Record<GateStatus, string> = { PASS: '检测通过', REVIEW_REQUIRED: '待人工复核', FAIL: '检测失败' }
-const filterLabels = { ALL: '全部送出论文', WAITING: '待派论文', INVITED: '邀请中任务', IN_REVIEW: '评阅中任务', SUBMITTED: '已提交任务' }
-
-function taskLabel(status: string) {
-  if (status === 'IN_REVIEW') return '评阅中'
-  if (status === 'SUBMITTED') return '已提交'
-  if (status === 'REJECTED') return '已拒绝'
-  if (status === 'INVITED') return '待接受'
-  return status
+const search = ref('')
+const batch = ref('')
+const follow = ref('')
+const followOptions: Record<string, string> = { overdue: '已逾期', reassign: '待重新派单', AWAITING_SCHOOL: '待确认更正' }
+const filterSummary = computed(() => [batches.value.get(batch.value), followOptions[follow.value]].filter(Boolean).join(' · '))
+const batches = computed<Map<string, string>>(previous => {
+  const labels = batchLabels(live.value?.items ?? [])
+  // A status tab may have no papers in the selected batch. Keep that selection visible.
+  const selected = previous?.get(batch.value)
+  if (selected && !labels.has(batch.value)) labels.set(batch.value, selected)
+  return labels
+})
+const filtered = computed(() => !!(search.value.trim() || batch.value || follow.value))
+function clearFilters() {
+  search.value = batch.value = follow.value = ''
 }
+const results = computed(() => {
+  const q = search.value.trim().toLowerCase()
+  return (live.value?.items ?? []).filter(r => {
+    if (batch.value && r.review_batch?.id !== batch.value) return false
+    if (follow.value === 'reassign' && !r.needs_reassignment) return false
+    if (follow.value === 'overdue' && !r.tasks.some(t => t.deadline?.overdue)) return false
+    if (follow.value === 'AWAITING_SCHOOL' && r.correction_state !== follow.value) return false
+    return !q || [r.title, r.thesis_id, r.student_name, r.review_batch?.name, r.review_batch?.code, ...r.tasks.map(t => t.alias)]
+      .some(value => value?.toLowerCase().includes(q))
+  })
+})
 
 onMounted(async () => {
   if (demoEnabled && service) {
     snapshot.value = await service.loginAs('school_reviewer')
     return
+  }
+  if (authStore.user) {
+    const saved = progressFilters.get(authStore.user)
+    progressFilters.delete(authStore.user)
+    if (saved && saved.detail === router.options.history.state.forward) {
+      search.value = saved.search
+      batch.value = saved.batch
+      follow.value = saved.follow
+    }
   }
   void dashboard.load()
   await loadProgress()
@@ -82,28 +121,65 @@ async function dispatch(row: GateRow) {
   } finally { sendingId.value = '' }
 }
 
-function rowTitle(row: SchoolProgressRow) {
-  return row.title || row.thesis_id.slice(0, 8)
-}
-watch([timeScope.scope, timeScope.identity], () => { if (!demoEnabled && authStore.user) { void dashboard.load(); void loadProgress() } })
+watch([timeScope.scope, timeScope.identity, dashboard.status], ([scope, identity], [oldScope, oldIdentity]) => {
+  if (demoEnabled) return
+  if (scope !== oldScope || identity !== oldIdentity) {
+    clearFilters()
+    live.value = null
+    listGeneration++
+    if (authStore.user) void dashboard.load()
+  }
+  if (authStore.user) void loadProgress()
+})
 function showStatus(status: StatusFilter) {
   if (status === dashboard.status.value) void loadProgress()
   else void dashboard.drill(status)
 }
-watch(dashboard.status, () => { if (!demoEnabled) void loadProgress() })
-onBeforeUnmount(() => { listGeneration++ })
+onBeforeUnmount(() => {
+  listGeneration++
+  if (demoEnabled || !authStore.user || !filtered.value) return
+  const to = router.currentRoute.value
+  if (!to.query.thesis || !['/school/results', '/school/preparation'].includes(to.path)) return
+  progressFilters.set(authStore.user, { detail: to.fullPath, search: search.value, batch: batch.value, follow: follow.value })
+})
 </script>
 
 <template>
   <PortalLayout :menu-items="portalMenus('school_reviewer', demoEnabled)" active-path="/school/progress" :context-label="demoEnabled ? '学校端 · 海岳大学' : '学校端 · ' + (authStore.user?.tenantCode ?? '本校')" :user-name="authStore.user?.displayName ?? '王老师'">
     <div class="progress-page">
-      <PageHeader eyebrow="PAGE-005 · REVIEW PROGRESS" title="评审进度" description="查看已送出论文的任务化名与状态计数；学校侧不展示专家身份。" />
-      <TimeScopeSelect v-if="!demoEnabled" :model-value="timeScope.scope.value" :meta="timeScope.meta.value" @update:model-value="timeScope.setScope" />
+      <PageHeader v-if="demoEnabled" eyebrow="PAGE-005 · REVIEW PROGRESS" title="评审进度" description="查看已送出论文的任务化名与状态计数；学校侧不展示专家身份。" />
+      <QueueToolbar v-else v-model="search" title="评审进度" search-label="查找已送出论文"
+        placeholder="题名、编号、学生或批次" :time-scope="timeScope" refresh-label="刷新进度"
+        :filter-summary="filterSummary" :busy="!live && !listError" @refresh="dashboard.load(); loadProgress()">
+        <template #filters>
+          <div class="progress-filters">
+            <select v-model="batch" aria-label="送审批次">
+              <option value="">全部批次</option>
+              <option v-for="[id, label] in batches" :key="id" :value="id">{{ label }}</option>
+            </select>
+            <select v-model="follow" aria-label="跟进情况">
+              <option value="">全部情况</option>
+              <option v-for="(label, key) in followOptions" :key="key" :value="key">{{ label }}</option>
+            </select>
+          </div>
+        </template>
+        <ColumnPreferences v-if="authStore.user" :preferences="preferences" label="评审进度" />
+      </QueueToolbar>
+      <p v-if="timeScope.meta.value?.earlierPending" class="earlier-papers" role="status">
+        本校一年前创建的论文中，还有 {{ timeScope.meta.value.earlierPending }} 篇待派或在评
+        <RouterLink replace :to="{ query: { ...$route.query, time_scope: 'all', status_filter: undefined } }">查看全部时间和状态</RouterLink>
+      </p>
       <p v-if="listError" role="alert">{{ listError }} <button type="button" @click="loadProgress">重新加载</button></p>
-      <BlindRail audience="本校论文、任务化名与进度数量" hidden-from="不展示专家姓名、手机号、邮箱和专家库详情" stage="学校确认送出" />
+      <BlindRail v-if="demoEnabled" audience="本校论文、任务化名与进度数量" hidden-from="不展示专家姓名、手机号、邮箱和专家库详情" stage="学校确认送出" />
       <ScenarioStageRibbon v-if="demoEnabled && snapshot" :stage="snapshot.thesis.stage" :task-status="snapshot.thesis.taskStatus" :bill-status="snapshot.thesis.billStatus" />
       <TaskProgressSummary v-if="demoEnabled" :waiting="6" :reviewing="12" :completed="28" :overdue="2" />
-      <TaskProgressSummary v-else live :data="dashboard.data.value" :loading="dashboard.loading.value" :error="dashboard.error.value" @filter="showStatus" @retry="dashboard.load" />
+      <TaskProgressSummary v-else live :active="dashboard.status.value"
+        :data="dashboard.data.value" :loading="dashboard.loading.value" :error="dashboard.error.value"
+        :list-count="dashboard.listCount.value" :list-as-of="dashboard.listAsOf.value" :changed="dashboard.changed.value"
+        :matches="filtered && dashboard.listCount.value != null ? results.length : undefined"
+        @filter="showStatus" @retry="dashboard.load">
+        <RouterLink class="statistics-link" to="/school/statistics">按送出日期查看学院与学科统计 →</RouterLink>
+      </TaskProgressSummary>
       <p v-if="notice" class="dispatch-notice" role="status">{{ notice }}</p>
       <section v-if="demoEnabled" class="gate-list" aria-labelledby="gate-title">
         <header><div><span>ANONYMIZATION GATE</span><h2 id="gate-title">匿名化门禁</h2></div><small>通过也需学校最终确认后送出</small></header>
@@ -117,45 +193,32 @@ onBeforeUnmount(() => { listGeneration++ })
           </button>
         </article>
       </section>
-      <section class="task-aliases" aria-labelledby="task-title">
+      <section v-if="demoEnabled" class="task-aliases" aria-labelledby="task-title">
         <header><span>TASK VIEW</span><h2 id="task-title">已送出任务</h2></header>
-        <template v-if="demoEnabled">
+
           <div><code>任务 A-042-01</code><span>评阅中 · 剩余 8 天</span><button type="button">发送催审提醒</button></div>
           <div><code>任务 A-031-02</code><span>已完成 · 等待结果汇总</span><button type="button">查看进度</button></div>
-        </template>
-        <template v-else>
-          <div class="list-filter"><strong>{{ filterLabels[dashboard.status.value] }}</strong> <button type="button" @click="showStatus('ALL')">查看全部状态</button> <button type="button" @click="dashboard.load(); loadProgress()">刷新</button></div>
-          <p v-if="dashboard.listCount.value !== null" role="status">{{ dashboard.changed.value ? '数据已更新 · ' : '' }}当前 {{ dashboard.listCount.value }} {{ ['ALL', 'WAITING'].includes(dashboard.status.value) ? '篇论文' : '个任务' }} <small v-if="dashboard.listAsOf.value">· 列表更新于 {{ new Date(dashboard.listAsOf.value).toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai' }) }} 北京时间</small></p>
-          <p v-if="!live && !listError" role="status">正在加载任务列表…</p>
-          <p v-else-if="live && !live.items.length" class="empty">当前范围暂无符合条件的论文或任务</p>
-          <article v-for="row in live?.items ?? []" :key="row.thesis_id" data-progress-row>
-            <div class="gate-list__paper">
-              <strong>{{ rowTitle(row) }}</strong>
-              <code>{{ row.student_name }} · {{ row.stage }}</code>
-            </div>
-            <div v-if="row.tasks.length" class="task-list">
-              <span v-for="task in row.tasks" :key="task.alias">{{ task.alias }} · {{ taskLabel(task.status) }} {{ deadlineLabel(task.status,task.deadline) }}</span>
-            </div>
-            <span v-else>待平台派单</span>
-          </article>
-        </template>
+      </section>
+      <section v-else aria-label="已送出任务" class="progress">
+        <div v-if="listError && dashboard.status.value!=='ALL'"><button @click="showStatus('ALL')">查看全部状态</button></div>
+        <p v-if="!live && !listError" role="status">正在加载任务列表…</p>
+        <p v-else-if="live && !results.length && filtered" class="empty">没有符合条件的论文 <button data-clear-search @click="clearFilters">清除筛选</button></p>
+        <p v-else-if="live && !live.items.length" class="empty">当前范围暂无符合条件的论文或任务</p>
+        <ProgressTable v-else-if="live" :columns="preferences.visibleColumns.value" :rows="results" :batches="batches" />
       </section>
     </div>
   </PortalLayout>
 </template>
 
 <style scoped>
-.task-aliases > .list-filter { display: flex; flex-wrap: wrap; gap: .65rem; padding: .8rem 1rem; }
-.list-filter > strong { margin-right: auto; }
-.list-filter button { flex: none; padding: .4rem .7rem; transition: transform .15s, background .15s; }
-.list-filter button:hover { background: #edf4fb; transform: translateY(-1px); }
-.list-filter button:active { transform: scale(.98); }
-.task-aliases > p[role="status"] { padding: 0 1rem; color: #687682; font-size: .8rem; }
-[data-progress-row] { animation: row-appear .18s ease; }
-@keyframes row-appear { from { opacity: 0; transform: translateY(3px); } to { opacity: 1; transform: translateY(0); } }
-@media (prefers-reduced-motion: reduce) { [data-progress-row] { animation: none; } .list-filter button { transition: none; } }
-
-.progress-page { display: grid; gap: 1rem; }
+button { cursor:pointer; color:var(--color-primary); }
+.progress-page .empty { text-align:center; padding:3rem 0; }
+.progress-page { display:grid; grid-template-columns:minmax(0,1fr); gap:clamp(.5rem,1vw,.85rem); }
+.statistics-link { display:inline-block; padding-block:.4rem; color:var(--color-primary); font-weight:550; }
+.statistics-link:hover { text-decoration:underline; }
+.progress-filters { display:grid; grid-template-columns:minmax(0,1fr) auto; gap:.6rem; width:clamp(15rem,25vw,19rem); }
+.progress-filters select { text-overflow:ellipsis; }
+@media (max-width: 820px) { .progress-filters { width:100%; flex-basis:100%; } }
 .dispatch-notice { margin: 0; padding: 0.7rem 0.85rem; border-left: 3px solid #2e7d32; background: #edf7ee; color: #26612b; font-size: 0.75rem; }
 .gate-list, .task-aliases { border: 1px solid #dce3e9; background: white; }
 .gate-list > header, .task-aliases > header { display: flex; align-items: center; justify-content: space-between; padding: 0.8rem 1rem; border-bottom: 1px solid #e3e8ec; }
@@ -172,12 +235,11 @@ onBeforeUnmount(() => { listGeneration++ })
 .primary { border: 1px solid #1b4f8a; background: #1b4f8a; color: white; }
 .primary:disabled { border-color: #c7d0d8; background: #e0e5e9; color: #7c8892; cursor: not-allowed; }
 .quiet { border: 1px solid #c49b74; background: #fff5eb; color: #8b4815; }
-.task-aliases > div, .task-aliases article { display: grid; grid-template-columns: minmax(14rem, 1.2fr) 1fr auto; gap: 1rem; align-items: center; padding: 0.75rem 1rem; border-bottom: 1px solid #e7ebee; }
-.task-aliases > div:last-child, .task-aliases article:last-child { border-bottom: 0; }
+.task-aliases > div { display: grid; grid-template-columns: minmax(14rem, 1.2fr) 1fr auto; gap: 1rem; align-items: center; padding: 0.75rem 1rem; border-bottom: 1px solid #e7ebee; }
+.task-aliases > div:last-child { border-bottom: 0; }
 .task-aliases code { color: #1b4f8a; font-family: var(--font-data); font-size: 0.72rem; }
 .task-aliases span { color: #65737f; font-size: 0.72rem; }
 .task-aliases button { border: 1px solid #b9c5ce; background: white; color: #3f505d; }
-.task-list { display: flex; flex-wrap: wrap; gap: 0.5rem; }
 .empty { margin: 0; padding: 1.5rem 1rem; color: #687682; text-align: center; }
-@media (max-width: 900px) { .gate-list article, .task-aliases > div, .task-aliases article { grid-template-columns: 1fr; } }
+@media (max-width: 900px) { .gate-list article, .task-aliases > div { grid-template-columns: 1fr; } }
 </style>
