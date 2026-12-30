@@ -11,7 +11,7 @@ from app.modules.audit import service as audit_service
 from app.modules.auth import service as auth_service
 from app.modules.auth.deps import CurrentUser
 from app.modules.tenant.models import Organization, ReviewBatch, Tenant, InstitutionCatalog
-from app.modules.tenant.schema import CreateBatchInput, CreateEligibilityInput, CreateTenantInput, UpdateBatchInput
+from app.modules.tenant.schema import CreateBatchInput, CreateCollegeInput, CreateEligibilityInput, CreateTenantInput, UpdateBatchInput
 from app.modules.thesis.models import Thesis
 from app.modules.user import service as user_service
 from app.modules.user.models import StudentEligibility, TenantUserMembership, User, UserRoleAssignment
@@ -74,25 +74,28 @@ async def root_organization(session: AsyncSession, tenant_id: UUID) -> Organizat
     return row
 
 
-async def reviewer_count(session: AsyncSession, tenant_id: UUID) -> int:
-    return int(
-        await session.scalar(
-            select(func.count())
-            .select_from(TenantUserMembership)
-            .join(User, User.id == TenantUserMembership.user_id)
-            .where(
-                TenantUserMembership.tenant_id == tenant_id,
-                TenantUserMembership.membership_type == "STAFF",
-                TenantUserMembership.is_active.is_(True),
-                User.status == "ACTIVE",
-            )
+def _active_reviewer_counts():
+    return (
+        select(TenantUserMembership.tenant_id, func.count().label("total"))
+        .join(User, User.id == TenantUserMembership.user_id)
+        .where(
+            TenantUserMembership.membership_type == "STAFF",
+            TenantUserMembership.is_active.is_(True),
+            User.status == "ACTIVE",
         )
-        or 0
+        .group_by(TenantUserMembership.tenant_id)
     )
 
 
-async def serialize_tenant(session: AsyncSession, tenant: Tenant) -> dict:
-    root = await root_organization(session, tenant.id)
+async def reviewer_count(session: AsyncSession, tenant_id: UUID) -> int:
+    query = _active_reviewer_counts().where(TenantUserMembership.tenant_id == tenant_id)
+    row = (await session.execute(query)).one_or_none()
+    return row.total if row else 0
+
+
+def _tenant_data(tenant: Tenant, root: Organization | None, count: int) -> dict:
+    if root is None:
+        raise _hidden()
     return {
         "id": str(tenant.id),
         "code": tenant.code,
@@ -100,14 +103,27 @@ async def serialize_tenant(session: AsyncSession, tenant: Tenant) -> dict:
         "name": tenant.name,
         "status": tenant.status,
         "root_organization": {"id": str(root.id), "external_id": root.external_id, "name": root.name},
-        "reviewer_count": await reviewer_count(session, tenant.id),
+        "reviewer_count": count,
         "created_at": tenant.created_at.isoformat(),
         "allowed_actions": ["SUSPEND"] if tenant.status == "ACTIVE" else ["RESUME"],
     }
 
 
-async def list_tenants(session: AsyncSession) -> list[Tenant]:
-    return list((await session.execute(select(Tenant).order_by(Tenant.created_at, Tenant.id))).scalars())
+async def serialize_tenant(session: AsyncSession, tenant: Tenant) -> dict:
+    root = await root_organization(session, tenant.id)
+    return _tenant_data(tenant, root, await reviewer_count(session, tenant.id))
+
+
+async def list_tenants(session: AsyncSession) -> list[dict]:
+    counts = _active_reviewer_counts().subquery()
+    rows = await session.execute(
+        select(Tenant, Organization, counts.c.total).select_from(Tenant)
+        .outerjoin(Organization, (Organization.tenant_id == Tenant.id) & Organization.parent_id.is_(None))
+        .outerjoin(counts, counts.c.tenant_id == Tenant.id)
+        .order_by(Tenant.created_at, Tenant.id)
+    )
+    # Match root_organization() when a school has multiple top-level organizations.
+    return [_tenant_data(tenant, root, count or 0) for tenant, root, count in rows.unique(lambda row: row[0].id)]
 
 
 async def get_tenant(session: AsyncSession, tenant_id: UUID, *, lock: bool = False) -> Tenant:
@@ -118,6 +134,45 @@ async def get_tenant(session: AsyncSession, tenant_id: UUID, *, lock: bool = Fal
     if tenant is None:
         raise _hidden()
     return tenant
+
+
+def serialize_college(college: Organization) -> dict:
+    return {"id": str(college.id), "external_id": college.external_id,
+            "name": college.name, "is_root": college.parent_id is None}
+
+
+async def list_colleges(session: AsyncSession, tenant_id: UUID) -> list[dict]:
+    tenant = await get_tenant(session, tenant_id)
+    if tenant.status != "ACTIVE":
+        raise AppError("STATE_TRANSITION_DENIED", 409, "学校已暂停")
+    rows = await session.scalars(select(Organization).where(
+        Organization.tenant_id == tenant_id, Organization.org_type == "COLLEGE", Organization.is_active.is_(True),
+    ).order_by(Organization.parent_id.is_not(None), Organization.name, Organization.external_id))
+    return [serialize_college(row) for row in rows]
+
+
+async def create_college(session: AsyncSession, actor: CurrentUser, tenant_id: UUID,
+                         data: CreateCollegeInput, request_id: str | None) -> dict:
+    # Serialize sibling inserts to check names as well as the unique external id.
+    tenant = await get_tenant(session, tenant_id, lock=True)
+    if tenant.status != "ACTIVE":
+        raise AppError("STATE_TRANSITION_DENIED", 409, "暂停的学校不能新增学院")
+    root = await root_organization(session, tenant_id)
+    if not root.is_active:
+        raise AppError("STATE_TRANSITION_DENIED", 409, "学校根组织未启用")
+    duplicate = await session.scalar(select(Organization.id).where(
+        Organization.tenant_id == tenant_id,
+        (func.btrim(Organization.external_id) == data.external_id) | (func.btrim(Organization.name) == data.name),
+    ).limit(1))
+    if duplicate:
+        raise AppError("RESOURCE_CONFLICT", 409, "学院编号或名称已存在")
+    college = Organization(tenant_id=tenant_id, parent_id=root.id, org_type="COLLEGE",
+                           external_id=data.external_id, name=data.name, is_active=True)
+    session.add(college)
+    await session.flush()
+    await audit_service.record(session, user=actor, action="create_college", object_type="organization",
+                               object_id=str(college.id), request_id=request_id, detail={"tenant_id": str(tenant_id)})
+    return serialize_college(college)
 
 
 async def set_tenant_status(
@@ -401,9 +456,9 @@ async def change_batch_status(
     return batch
 
 
-async def current_student_eligibility(
+async def find_student_eligibility(
     session: AsyncSession, user_id: UUID, tenant_id: UUID,
-) -> tuple[StudentEligibility, ReviewBatch]:
+) -> tuple[StudentEligibility, ReviewBatch] | None:
     row = (await session.execute(
         select(StudentEligibility, ReviewBatch)
         .join(ReviewBatch, ReviewBatch.id == StudentEligibility.review_batch_id)
@@ -412,17 +467,28 @@ async def current_student_eligibility(
         .order_by(case((ReviewBatch.status == "OPEN", 0), else_=1), ReviewBatch.created_at.desc(), ReviewBatch.id.desc())
         .limit(1)
     )).one_or_none()
+    return (row[0], row[1]) if row else None
+
+
+async def current_student_eligibility(
+    session: AsyncSession, user_id: UUID, tenant_id: UUID,
+) -> tuple[StudentEligibility, ReviewBatch]:
+    row = await find_student_eligibility(session, user_id, tenant_id)
     if row is None:
         raise AppError("ACCESS_DENIED", 403, "当前没有送审资格")
     return row
 
 
-async def list_eligibilities(session: AsyncSession, tenant_id: UUID, batch_id: UUID) -> list[StudentEligibility]:
-    await get_batch(session, tenant_id, batch_id)
-    return list((await session.execute(select(StudentEligibility).where(
-        StudentEligibility.tenant_id == tenant_id,
-        StudentEligibility.review_batch_id == batch_id,
-    ).order_by(StudentEligibility.created_at, StudentEligibility.id))).scalars())
+async def list_eligibilities(session: AsyncSession, tenant_id: UUID, batch_id: UUID | None = None) -> list[StudentEligibility]:
+    query = select(StudentEligibility).join(ReviewBatch, ReviewBatch.id == StudentEligibility.review_batch_id).where(
+        StudentEligibility.tenant_id == tenant_id, ReviewBatch.tenant_id == tenant_id,
+    )
+    if batch_id is not None:
+        await get_batch(session, tenant_id, batch_id)
+        query = query.where(StudentEligibility.review_batch_id == batch_id)
+    return list(await session.scalars(query.order_by(
+        ReviewBatch.created_at.desc(), ReviewBatch.id.desc(), StudentEligibility.created_at, StudentEligibility.id,
+    )))
 
 
 def serialize_eligibility(row: StudentEligibility) -> dict:

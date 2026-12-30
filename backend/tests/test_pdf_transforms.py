@@ -153,7 +153,7 @@ async def test_unbound_sources_cancel_rls_and_submit_during_conversion(monkeypat
             detail=(await client.get(path,headers=auth(student))).json()['data']
             assert next(f['file_id'] for f in detail['current_version']['files'] if f['purpose']=='anonymous')==source
             body={'expected_version':detail['version'],'purpose':'anonymous','operation':'MERGE','sources':[{'file_id':source,'pages':[2,1]},{'file_id':extra,'pages':[1]}]}
-            merged=await client.post(path+'/pdf-transforms',headers=auth(student),json=body)
+            merged=await client.post(path+'/pdf-transforms',headers=auth(student,'merge-first'),json=body)
             assert merged.status_code==200,merged.text
             product=merged.json()['data']
             output=await client.get('/api/v1/files/'+product['new_file_id']+'/content',headers=auth(student))
@@ -175,6 +175,13 @@ async def test_unbound_sources_cancel_rls_and_submit_during_conversion(monkeypat
             assert (await client.get(grant.json()['data']['url'])).status_code==404
             assert (await client.get('/api/v1/files/'+product['new_file_id']+'/content',headers=auth(student))).status_code==404
             assert (await client.post('/api/v1/pdf-transforms/'+product['operation_id']+':apply',headers={**auth(student),'If-Draft-Revision':detail['current_version']['content_revision']},json={'expected_version':detail['version']})).status_code==409
+            retry=await client.post(path+'/pdf-transforms',headers=auth(student,'merge-retry'),json=body)
+            assert retry.status_code==200, retry.text
+            new=retry.json()['data']
+            assert new['status']=='READY' and new['operation_id']!=product['operation_id']
+            old=await client.post(path+'/pdf-transforms',headers=auth(student,'merge-first'),json=body)
+            assert old.json()['data']=={**product,'status':'CANCELLED'}
+            assert (await client.post(path+'/pdf-transforms',headers=auth(student),json=body)).json()['data']==new
             started,release=Event(),Event()
             real_convert=transform_runtime.convert
             def paused(*args):

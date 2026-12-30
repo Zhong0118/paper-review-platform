@@ -2,18 +2,19 @@ from app.shared.time_scope import apply_thesis_scope
 from datetime import datetime, timezone
 from uuid import UUID
 
-from sqlalchemy import and_, select, func
+from sqlalchemy import Uuid, and_, case, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.exceptions import AppError
 from app.modules.auth.deps import CurrentUser
 from app.modules.dispatch.models import ExpertTask, ReviewRound
+from app.modules.dispatch.projection import school_correction_state
 from app.modules.result.models import ResultPublication, ResultSummary
-from app.modules.review.models import ReviewResultVersion, ReviewResultRevision, ReviewCorrectionRequest
+from app.modules.review.models import ReviewResultVersion, ReviewResultRevision
 from app.modules.thesis.models import Thesis, ThesisVersion
 from app.modules.user.models import StudentEligibility, TenantUserMembership
 from app.modules.workflow import service as workflow_service
-from app.shared.enums import ExpertTaskStatus, RoleCode, ThesisStage
+from app.shared.enums import ExpertTaskStatus, RoleCode, RoundStatus, ThesisStage
 
 from app.modules.review.rules import validate_rule_snapshot, outcome_for_total
 
@@ -147,6 +148,45 @@ async def _summary_results(session: AsyncSession, summary: ResultSummary) -> lis
     return rows
 
 
+def school_queue_quality():
+    """Read the effective single-review source in the same statement as the school queue."""
+    published = Thesis.stage == ThesisStage.COMPLETED
+    latest = (select(ResultPublication.snapshot)
+              .where(ResultPublication.summary_id == ResultSummary.id)
+              .order_by(ResultPublication.publication_no.desc()).limit(1)
+              .correlate(ResultSummary).lateral())
+    snapshot = latest.c.snapshot
+    total = case((published, snapshot["total"].as_integer()), else_=ResultSummary.total)
+    rule = case((published, snapshot["rule_snapshot"]), else_=ResultSummary.rule_snapshot)
+    revision_id = case((published, snapshot["revision_id"].astext.cast(Uuid)), else_=ResultSummary.effective_revision_id)
+    base, revised = ReviewResultVersion, ReviewResultRevision
+    # An unchecked revision must never inherit the original review's check receipt.
+    codes = case((revision_id.is_not(None), revised.check_summary["codes"]), else_=base.check_summary["codes"])
+    return (
+        select(total.label("total"), rule.label("rule"), codes.label("codes"))
+        .select_from(ResultSummary)
+        .join(ReviewRound, ReviewRound.id == ResultSummary.round_id)
+        .outerjoin(latest, published)
+        .join(base, and_(base.round_id == ResultSummary.round_id, base.tenant_id == ResultSummary.tenant_id,
+                         func.jsonb_build_array(base.task_id) == ResultSummary.result_task_ids))
+        .outerjoin(revised, and_(revised.id == revision_id, revised.base_result_id == base.id,
+                                 revised.round_id == base.round_id, revised.tenant_id == base.tenant_id))
+        .where(
+            ResultSummary.thesis_id == Thesis.id, ResultSummary.tenant_id == Thesis.tenant_id,
+            ReviewRound.thesis_version_id == Thesis.current_version_id, ReviewRound.status != RoundStatus.CANCELLED,
+            case((published, and_(
+                snapshot["thesis_id"].astext.cast(Uuid) == Thesis.id,
+                snapshot["thesis_version_id"].astext.cast(Uuid) == Thesis.current_version_id,
+                snapshot["round_id"].astext.cast(Uuid) == ResultSummary.round_id,
+                snapshot["result_task_ids"] == ResultSummary.result_task_ids,
+                snapshot["base_result_id"].astext.cast(Uuid) == base.id,
+            )), else_=base.is_current),
+            total == case((revision_id.is_not(None), revised.total), else_=base.total),
+        )
+        .order_by(ReviewRound.round_no.desc()).limit(1).correlate(Thesis).lateral()
+    )
+
+
 async def school_results(session: AsyncSession, user: CurrentUser, thesis_id: UUID) -> dict:
     if user.role != RoleCode.SCHOOL_REVIEWER or user.tenant_id is None:
         raise AppError("ACCESS_DENIED", 403, "无权执行该操作")
@@ -154,6 +194,7 @@ async def school_results(session: AsyncSession, user: CurrentUser, thesis_id: UU
     if thesis is None or thesis.tenant_id != user.tenant_id:
         raise _hidden()
     from app.modules.review.comment_checks import anonymous_summary
+    correction_state = await session.scalar(select(school_correction_state(thesis_id)))
     if thesis.stage == ThesisStage.COMPLETED:
         _, publication = await latest_publication(session, thesis)
         snapshot = publication.snapshot
@@ -162,10 +203,11 @@ async def school_results(session: AsyncSession, user: CurrentUser, thesis_id: UU
         source = ReviewResultRevision if snapshot["revision_id"] else ReviewResultVersion
         checks = await session.scalar(select(source.check_summary).where(
             source.id == UUID(snapshot["revision_id"] or snapshot["base_result_id"])))
-        public = _public_result(snapshot)
+        public = _public_result(publication)
         public["summary_total"] = public.pop("total")
         return {
             **public, "stage": thesis.stage, "version": thesis.version, "published": True,
+            "correction_state": correction_state,
             "items": [{**item, "check_summary": anonymous_summary(checks)} for item in snapshot["items"]],
         }
     summary = (
@@ -176,6 +218,7 @@ async def school_results(session: AsyncSession, user: CurrentUser, thesis_id: UU
              for item, row in zip(_alias_items(results), results)]
     return {
         "thesis_id": str(thesis.id),
+        "correction_state": correction_state,
         "snapshot_schema_version": 2,
         "stage": thesis.stage,
         "version": thesis.version,
@@ -196,6 +239,8 @@ async def publish(session: AsyncSession, user: CurrentUser, thesis_id: UUID, exp
     if thesis is None or thesis.tenant_id != user.tenant_id:
         raise _hidden()
     if thesis.stage == ThesisStage.COMPLETED:
+        if thesis.version != expected_version:
+            raise AppError("VERSION_CONFLICT", 409, "数据已变更，请刷新后重试")
         return thesis
     if thesis.stage != ThesisStage.RESULT_PROCESSING:
         raise AppError("STATE_TRANSITION_DENIED", 409, "当前状态不允许发布")
@@ -290,17 +335,28 @@ async def published_result(session: AsyncSession, user: CurrentUser, thesis_id: 
         raise _hidden()
     summary, publication = await latest_publication(session, thesis)
     return {
-        **_public_result(publication.snapshot),
+        **_public_result(publication),
         "correction_pending": bool(await session.scalar(select(func.has_open_review_correction(summary.round_id)))),
     }
 
 
-def _public_result(snapshot: dict) -> dict:
+def _public_result(publication: ResultPublication) -> dict:
+    snapshot = publication.snapshot
+    return {
+        **publication_content(publication),
+        "snapshot_schema_version": snapshot.get("snapshot_schema_version", 1),
+        "base_result_id": snapshot["base_result_id"], "effective_revision_id": snapshot["revision_id"],
+    }
+
+
+def publication_content(publication: ResultPublication) -> dict:
+    """Only the anonymous content released in this immutable snapshot."""
+    snapshot = publication.snapshot
     rule = validate_rule_snapshot(snapshot["rule_snapshot"])
     return {
-        "snapshot_schema_version": snapshot.get("snapshot_schema_version", 1),
+        "publication_no": publication.publication_no,
+        "published_at": publication.published_at.isoformat(),
         "thesis_id": snapshot["thesis_id"], "total": snapshot["total"],
-        "base_result_id": snapshot["base_result_id"], "effective_revision_id": snapshot["revision_id"],
         "rule_snapshot": rule, "outcome": outcome_for_total(rule, snapshot["total"]),
         "items": snapshot["items"],
     }
@@ -320,6 +376,11 @@ async def latest_publication(session: AsyncSession, thesis: Thesis) -> tuple[Res
     ).order_by(ResultPublication.publication_no.desc()).limit(1))).scalar_one_or_none()
     if publication is None:
         raise _hidden()
+    verify_publication_binding(thesis, summary, publication)
+    return summary, publication
+
+
+def verify_publication_binding(thesis: Thesis, summary: ResultSummary, publication: ResultPublication) -> None:
     snapshot = publication.snapshot
     if (snapshot.get("thesis_id") != str(thesis.id)
             or snapshot.get("thesis_version_id") != str(thesis.current_version_id)):
@@ -327,4 +388,3 @@ async def latest_publication(session: AsyncSession, thesis: Thesis) -> tuple[Res
     if (snapshot.get("round_id") != str(summary.round_id)
             or snapshot.get("result_task_ids") != summary.result_task_ids):
         raise AppError("STATE_TRANSITION_DENIED", 409, "发布归属与汇总不一致，需核查")
-    return summary, publication

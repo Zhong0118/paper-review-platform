@@ -9,11 +9,11 @@ from uuid import uuid4
 
 from app.core.exceptions import AppError
 
-IMAGE = 'paper-review-pdf-worker:6.19.0'
+IMAGE = 'paper-review-pdf-worker:6.19.0-r133'
 TIMEOUT_SECONDS = 60
 
 
-def convert(inputs: list[bytes], operation: str, pages: list[list[int]], max_bytes: int) -> tuple[bytes, int]:
+def convert(inputs: list[bytes], operation: str, pages: list[list[int]] | list[list[dict]], max_bytes: int) -> tuple[bytes, int]:
     owner = str(uuid4())
     container = f'paper-review-transform-{owner}'
     with TemporaryDirectory(prefix='paper-review-transform-') as temporary:
@@ -45,6 +45,8 @@ def convert(inputs: list[bytes], operation: str, pages: list[list[int]], max_byt
             ran = subprocess.run(['docker', 'start', '-a', container], stdout=subprocess.DEVNULL,
                                  stderr=subprocess.DEVNULL, timeout=TIMEOUT_SECONDS)
             if ran.returncode or not (output / 'result.json').exists():
+                if operation == 'REDACT':
+                    raise AppError('VALIDATION_ERROR', 422, '无法可靠替换所选文字，请在源文件中修改后重新上传匿名版')
                 raise AppError('VALIDATION_ERROR', 422, 'PDF不支持转换、页码无效或超过资源限制')
             with (output / 'result.pdf').open('rb') as stream:
                 result = stream.read(max_bytes + 1)

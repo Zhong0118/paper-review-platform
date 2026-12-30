@@ -11,7 +11,7 @@ from app.modules.review.models import ReviewResultVersion
 from app.modules.user.models import User, StudentEligibility
 from tests.test_file_access import independent_sessions
 from tests.test_thesis_integrity import confirmed_round
-from tests.helpers import auth, login
+from tests.helpers import assignment_payload, auth, login
 from tests.test_review import VALID_DRAFT
 from app.core.config import get_settings
 
@@ -30,7 +30,8 @@ async def setup(client, sessions):
 
 
 async def assign(client, platform, thesis, eid):
-    return await client.post(f"/api/v1/platform-review/theses/{thesis['id']}:assign", headers=auth(platform), json={'expert_id': eid})
+    candidate = await assignment_payload(client, platform, thesis['id'], eid)
+    return await client.post(f"/api/v1/platform-review/theses/{thesis['id']}:assign", headers=auth(platform), json=candidate)
 
 
 async def submitted(client, sessions):

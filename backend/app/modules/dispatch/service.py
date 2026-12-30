@@ -1,22 +1,27 @@
 from app.shared.time_scope import apply_thesis_scope, resolve_time_scope, utc_now
+from app.modules.review.models import ReviewCorrectionRequest
 from app.modules.review.rules import pilot_rule_snapshot
 from datetime import datetime, timezone
 from uuid import UUID, uuid4
 
-from sqlalchemy import func, select
+from sqlalchemy import Select, and_, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import load_only, undefer
 
 from app.core.exceptions import AppError
 from app.modules.audit import service as audit_service
 from app.modules.auth.deps import CurrentUser
-from app.modules.auth.service import load_active_identity
-from app.modules.dispatch.models import ExpertTask, ReviewRound
-from app.modules.dispatch.candidate_ranking import rank_candidate
+from app.modules.auth.service import is_assignment_active, load_active_identity
+from app.modules.dispatch import matching
+from app.modules.dispatch.candidate_ranking import candidate_order
+from app.modules.dispatch.models import DispatchMatchingRule, ExpertTask, ReviewRound, TaskExtension
 from app.modules.dispatch.deadlines import clock_fields
+from app.modules.dispatch.projection import correctable_round
 from app.modules.expert.models import Expert, ExpertConflict
+from app.modules.expert.service import profile_alerts
 from app.modules.files.models import FileObject
 from app.modules.thesis.models import Thesis, ThesisVersion, ThesisVersionFile
-from app.modules.user.models import StudentEligibility, TenantUserMembership, User
+from app.modules.user.models import Role, StudentEligibility, TenantUserMembership, User, UserRoleAssignment
 from app.modules.workflow import service as workflow_service
 from app.shared.enums import ExpertTaskStatus, FilePurpose, RoleCode, RoundStatus, ThesisStage
 
@@ -79,20 +84,17 @@ async def confirm_dispatch(session: AsyncSession, user: CurrentUser, thesis: The
     return round_
 
 
-async def _avoided(session: AsyncSession, expert_id: UUID, display_name: str | None, supervisor_name: str, tenant_id: UUID) -> bool:
-    if (await session.execute(select(ExpertConflict.id).where(
-        ExpertConflict.expert_id == expert_id, ExpertConflict.kind == "TENANT_ID",
-        ExpertConflict.value == str(tenant_id),
-    ).limit(1))).scalar_one_or_none() is not None:
-        return True
-    if not supervisor_name:
-        return False
-    if display_name and (supervisor_name in display_name or display_name in supervisor_name):
-        return True
-    return (await session.execute(select(ExpertConflict.id).where(
-        ExpertConflict.expert_id == expert_id, ExpertConflict.kind == "SUPERVISOR_NAME",
-        ExpertConflict.value == supervisor_name,
-    ).limit(1))).scalar_one_or_none() is not None
+def _conflicting_expert_ids(tenant_id: UUID, supervisor_name: str) -> Select[tuple[UUID]]:
+    match = and_(ExpertConflict.kind == "TENANT_ID", ExpertConflict.value == str(tenant_id))
+    if supervisor_name:
+        match = or_(match, and_(ExpertConflict.kind == "SUPERVISOR_NAME", ExpertConflict.value == supervisor_name))
+    return select(ExpertConflict.expert_id).where(match)
+
+
+def _matches_supervisor(display_name: str | None, supervisor_name: str) -> bool:
+    return bool(display_name and supervisor_name and (
+        supervisor_name in display_name or display_name in supervisor_name
+    ))
 
 
 async def _active_expert_user(session: AsyncSession, user_id: UUID) -> bool:
@@ -111,7 +113,8 @@ async def list_candidates(session: AsyncSession, user: CurrentUser, thesis_id: U
     thesis = await session.get(Thesis, thesis_id)
     if thesis is None:
         raise _hidden()
-    version = await session.get(ThesisVersion, thesis.current_version_id)
+    version = await session.get(ThesisVersion, thesis.current_version_id,
+                                options=[undefer(ThesisVersion.pdf_keyword_hashes)])
     elig = (
         await session.execute(
             select(StudentEligibility).where(
@@ -127,8 +130,20 @@ async def list_candidates(session: AsyncSession, user: CurrentUser, thesis_id: U
                        and thesis.stage in {ThesisStage.READY_FOR_DISPATCH,ThesisStage.UNDER_REVIEW})
     live = (await session.scalars(select(ExpertTask).where(ExpertTask.round_id==round_.id,
         ExpertTask.status.in_([ExpertTaskStatus.INVITED,ExpertTaskStatus.IN_REVIEW,ExpertTaskStatus.SUBMITTED])))).first() if round_ else None
-    metadata={field:getattr(version,field) for field in ('title','abstract','keywords')} if version else {}
-    experts = (await session.execute(select(Expert, User).join(User, User.id == Expert.user_id))).all()
+    rule = await session.get(DispatchMatchingRule, version.discipline_code) if version else None
+    conflicts = _conflicting_expert_ids(thesis.tenant_id, supervisor_name)
+    experts = (await session.execute(
+        select(Expert, User, UserRoleAssignment, Expert.id.in_(conflicts))
+        .join(User, User.id == Expert.user_id)
+        .join(UserRoleAssignment, UserRoleAssignment.user_id == User.id)
+        .join(Role, Role.id == UserRoleAssignment.role_id)
+        .where(Role.code == RoleCode.EXPERT, UserRoleAssignment.tenant_id.is_(None))
+        .options(
+            load_only(User.username, User.display_name, User.status),
+            load_only(UserRoleAssignment.effective_from, UserRoleAssignment.effective_until),
+        )
+        .execution_options(populate_existing=True)
+    )).all()
     load_counts = (await session.execute(
         select(ExpertTask.expert_id, func.count().filter(ExpertTask.status == 'INVITED'),
                func.count().filter(ExpertTask.status == 'IN_REVIEW'))
@@ -140,18 +155,22 @@ async def list_candidates(session: AsyncSession, user: CurrentUser, thesis_id: U
     )).all()
     loads = {eid: (inv, rev) for eid, inv, rev in load_counts}
     items = []
-    for expert, usr in experts:
-        if not await _active_expert_user(session, usr.id):
+    now = utc_now()
+    for expert, usr, assignment, has_conflict in experts:
+        if not is_assignment_active(usr, assignment, now):
             continue
         invited, reviewing = loads.get(expert.id, (0, 0))
         codes = expert.discipline_codes or []
         mismatch = version is not None and version.discipline_code not in codes
-        avoided = await _avoided(session, expert.id, usr.display_name, supervisor_name, thesis.tenant_id)
+        avoided = has_conflict or _matches_supervisor(usr.display_name, supervisor_name)
         reasons=[]
         if avoided: reasons.append('回避')
         if mismatch: reasons.append('方向不符')
         if expert.qualification_status!='APPROVED': reasons.append('资格未通过')
         if expert.service_status!='AVAILABLE': reasons.append('暂停服务')
+        ranking = matching.rank(version, expert)
+        if rule and round_ready:
+            reasons.extend(matching.restrictions(rule, round_, ranking['match_score'], now))
         actions=[]
         if not round_ready:
             reasons.append('当前论文或轮次不可派单')
@@ -164,10 +183,13 @@ async def list_candidates(session: AsyncSession, user: CurrentUser, thesis_id: U
             reasons.append('当前任务专家' if live.expert_id==expert.id else '当前轮次席位不可替换')
         items.append(
             {
-                **rank_candidate(metadata,{'research_directions':expert.research_directions,'keywords':expert.keywords}),
+                **ranking,
+                **({'matching_version': rule.version} if rule else {}),
                 'candidate_version':expert.version,'thesis_version':thesis.version,
                 'hard_allowed':bool(actions),'allowed_actions':actions,'unavailable_reasons':reasons,
                 'unit':expert.unit,'title':expert.title,'research_directions':expert.research_directions,
+                'province_name': expert.province_name, 'doctoral_supervisor': expert.doctoral_supervisor,
+                'masters_supervisor': expert.masters_supervisor, 'profile_alerts': profile_alerts(expert, now),
                 "expert_id": str(expert.id),
                 "workload": {"invited": invited, "in_review": reviewing, "total": invited + reviewing},
                 "username": usr.username,
@@ -179,16 +201,20 @@ async def list_candidates(session: AsyncSession, user: CurrentUser, thesis_id: U
                 "qualification_status": expert.qualification_status,
             }
         )
-    return sorted(items,key=lambda item:(not item['hard_allowed'],-item['match_score'],item['expert_id']))
+    return sorted(items, key=candidate_order)
 
 
-async def assign(session: AsyncSession, user: CurrentUser, thesis_id: UUID, expert_id: UUID, request_id: str | None, *, expected_expert_version: int | None = None) -> tuple[Thesis, ExpertTask]:
+async def assign(session: AsyncSession, user: CurrentUser, thesis_id: UUID, expert_id: UUID, request_id: str | None,
+                 *, expected_thesis_version: int, expected_expert_version: int | None,
+                 expected_matching_version: int | None = None) -> tuple[Thesis, ExpertTask]:
     if user.role != RoleCode.PLATFORM_REVIEWER:
         raise AppError("ACCESS_DENIED", 403, "无权执行该操作")
     thesis = (await session.execute(select(Thesis).where(Thesis.id == thesis_id).with_for_update()
                                    .execution_options(populate_existing=True))).scalar_one_or_none()
     if thesis is None:
         raise _hidden()
+    if thesis.version != expected_thesis_version:
+        raise AppError("VERSION_CONFLICT", 409, "论文已变更，请刷新后重新核对论文和候选专家")
     if thesis.stage not in {ThesisStage.READY_FOR_DISPATCH, ThesisStage.UNDER_REVIEW}:
         raise AppError("STATE_TRANSITION_DENIED", 409, "当前状态不允许派单")
     round_ = await _round_for(session, thesis.id)
@@ -202,8 +228,11 @@ async def assign(session: AsyncSession, user: CurrentUser, thesis_id: UUID, expe
     if (expert is None or expert.service_status != "AVAILABLE" or expert.qualification_status != "APPROVED"
             or not await _active_expert_user(session, expert.user_id)):
         raise _hidden()
-    version = await session.get(ThesisVersion, thesis.current_version_id)
-    if version and version.discipline_code not in (expert.discipline_codes or []):
+    version = await session.get(ThesisVersion, thesis.current_version_id,
+                                options=[undefer(ThesisVersion.pdf_keyword_hashes)])
+    if version is None:
+        raise _hidden()
+    if version.discipline_code not in (expert.discipline_codes or []):
         raise AppError("STATE_TRANSITION_DENIED", 409, "专家擅长方向与送审专业不一致")
     usr = await session.get(User, expert.user_id)
     elig = (
@@ -212,7 +241,8 @@ async def assign(session: AsyncSession, user: CurrentUser, thesis_id: UUID, expe
         )
     ).scalar_one_or_none()
     supervisor_name = (elig.supervisor_name if elig else "") or ""
-    if await _avoided(session, expert.id, usr.display_name if usr else None, supervisor_name, thesis.tenant_id):
+    conflicts = _conflicting_expert_ids(thesis.tenant_id, supervisor_name).where(ExpertConflict.expert_id == expert.id)
+    if _matches_supervisor(usr.display_name if usr else None, supervisor_name) or await session.scalar(conflicts.limit(1)):
         raise AppError("STATE_TRANSITION_DENIED", 409, "命中回避关系")
     live = (
         await session.execute(
@@ -224,6 +254,7 @@ async def assign(session: AsyncSession, user: CurrentUser, thesis_id: UUID, expe
     ).scalars().first()
     if live:
         raise AppError("STATE_TRANSITION_DENIED", 409, "当前轮次已有专家占位，不能重复派单")
+    await matching.check_invitation(session, version, expert, round_, expected_matching_version)
     task = ExpertTask(
         tenant_id=thesis.tenant_id,
         round_id=round_.id,
@@ -243,6 +274,9 @@ async def assign(session: AsyncSession, user: CurrentUser, thesis_id: UUID, expe
             actor=user,
             request_id=request_id,
         )
+    else:
+        # A later invitation changes the assignment even though the stage stays UNDER_REVIEW.
+        thesis.version += 1
     await session.flush()
     return thesis, task
 
@@ -258,7 +292,8 @@ async def lock_task_thesis(session: AsyncSession, task_id: UUID) -> Thesis:
     return thesis
 
 
-async def reassign(session: AsyncSession, user: CurrentUser, task_id: UUID, expert_id: UUID, request_id: str | None, *, expected_expert_version: int | None = None) -> tuple[Thesis, ExpertTask]:
+async def reassign(session: AsyncSession, user: CurrentUser, task_id: UUID, expert_id: UUID, request_id: str | None, *,
+                   expected_expert_version: int | None = None, expected_matching_version: int | None = None) -> tuple[Thesis, ExpertTask]:
     if user.role != RoleCode.PLATFORM_REVIEWER:
         raise AppError("ACCESS_DENIED", 403, "无权执行该操作")
     thesis = await lock_task_thesis(session, task_id)
@@ -275,7 +310,9 @@ async def reassign(session: AsyncSession, user: CurrentUser, task_id: UUID, expe
         old.status = ExpertTaskStatus.CANCELLED
         old.version += 1
         await session.flush()
-        thesis, new = await assign(session, user, thesis.id, expert_id, request_id, expected_expert_version=expected_expert_version)
+        thesis, new = await assign(session, user, thesis.id, expert_id, request_id,
+                                   expected_thesis_version=thesis.version, expected_expert_version=expected_expert_version,
+                                   expected_matching_version=expected_matching_version)
         new.replaces_task_id = old.id
         await audit_service.record(session, user=user, action="reassign", object_type="expert_task",
             object_id=str(old.id), request_id=request_id, detail={"replacement_task_id": str(new.id)})
@@ -336,27 +373,51 @@ async def reject_task(session: AsyncSession, user: CurrentUser, task_id: UUID, r
     return task
 
 
+def expert_timing(task: ExpertTask, as_of: datetime, extended_due: datetime | None) -> dict:
+    fields = clock_fields(task, as_of, extended_due)
+    if task.status == ExpertTaskStatus.INVITED and task.review_days is not None:
+        fields["review_days"] = task.review_days
+    return fields
+
+
 async def list_expert_tasks(session: AsyncSession, user: CurrentUser, *, time_scope="all", as_of=None) -> list[dict]:
     expert = await expert_for_user(session, user.id)
-    query = select(ExpertTask, func.approved_extension_due(ExpertTask.id)).where(ExpertTask.expert_id == expert.id)
+    correction_required = select(ReviewCorrectionRequest.id).where(
+        ReviewCorrectionRequest.task_id == ExpertTask.id,
+        ReviewCorrectionRequest.status == "APPROVED",
+        correctable_round(ReviewCorrectionRequest.round_id),
+    ).exists()
+    # A live request or approval supersedes any earlier rejections.
+    extension_status = (
+        select(TaskExtension.status)
+        .where(TaskExtension.task_id == ExpertTask.id, ExpertTask.status == ExpertTaskStatus.IN_REVIEW)
+        .order_by((TaskExtension.status == 'REJECTED').asc())
+        .limit(1).scalar_subquery()
+    )
+    query = (
+        select(ExpertTask, ReviewRound, func.approved_extension_due(ExpertTask.id), correction_required, extension_status)
+        .outerjoin(ReviewRound, ReviewRound.id == ExpertTask.round_id)
+        .where(ExpertTask.expert_id == expert.id)
+    )
     lower, upper = resolve_time_scope(time_scope, as_of if as_of is not None else utc_now())
     if lower is not None:
         query = query.where(func.task_thesis_in_period(ExpertTask.id, lower, upper))
     tasks = (await session.execute(query)).all()
     items = []
-    for task, extended_due in tasks:
-        round_ = await session.get(ReviewRound, task.round_id)
+    for task, round_, extended_due, needs_correction, extension in tasks:
         items.append(
             {
                 "id": str(task.id),
                 "status": task.status,
-                **clock_fields(task,upper,extended_due),
+                "correction_required": needs_correction,
+                **({"extension_status": extension} if extension else {}),
+                **expert_timing(task, upper, extended_due),
                 "anonymous_id": str(task.id)[:8],
                 "anonymous_title": (round_.anonymous_title if round_ else "匿名论文") or "匿名论文",
                 "discipline_code": round_.discipline_code if round_ else "",
                 "discipline_name": round_.discipline_name if round_ else "",
                 "allowed_actions": {
-                    ExpertTaskStatus.INVITED: ["ACCEPT_TASK"],
+                    ExpertTaskStatus.INVITED: ["ACCEPT_TASK", "REJECT_TASK"],
                     ExpertTaskStatus.IN_REVIEW: ["CONTINUE_REVIEW"],
                     ExpertTaskStatus.SUBMITTED: ["VIEW_SUBMITTED"],
                 }.get(task.status, []),
@@ -375,7 +436,7 @@ async def invitation(session: AsyncSession, user: CurrentUser, task_id: UUID) ->
         "discipline_name": round_.discipline_name if round_ else "",
         "anonymous_title": (round_.anonymous_title if round_ else "匿名论文") or "匿名论文",
         "anonymous_id": str(task.id)[:8],
-        **clock_fields(task,utc_now(),await session.scalar(select(func.approved_extension_due(task.id)))),
+        **expert_timing(task, utc_now(), await session.scalar(select(func.approved_extension_due(task.id)))),
         "fee": "未启用",
     }
 
@@ -457,7 +518,9 @@ async def school_progress_list(session: AsyncSession, user: CurrentUser, *, time
     items = []
     for row in rows:
         tasks = row['tasks']
-        item = {k: row[k] for k in ('thesis_id', 'stage', 'round_status', 'waiting', 'title', 'student_name')}
+        item = {k: row[k] for k in ('thesis_id', 'stage', 'round_status', 'waiting', 'title', 'student_name',
+                                     'review_batch', 'correction_state', 'publication_no')}
+        item['needs_reassignment'] = row['needs_reassignment']
         item.update({key: sum(t['status'] == status for t in tasks) for key, status in (
             ('invited_count', 'INVITED'), ('in_review_count', 'IN_REVIEW'),
             ('submitted_count', 'SUBMITTED'), ('rejected_count', 'REJECTED'))})
@@ -472,7 +535,7 @@ async def school_progress_list(session: AsyncSession, user: CurrentUser, *, time
     }, 'overdue_status': 'CONFIGURED' if cards['overdue_tasks'] is not None else 'NOT_CONFIGURED', 'as_of': as_of.isoformat(), 'status_filter': status_filter, 'filtered_count': filtered_count}
 
 
-async def dispatch_queue(session: AsyncSession, user: CurrentUser, *, time_scope="all", as_of=None, status_filter="ALL") -> list[dict]:
+async def dispatch_queue(session: AsyncSession, user: CurrentUser, *, pending: set[str], time_scope="all", as_of=None, status_filter="ALL") -> list[dict]:
     from app.modules.dispatch.projection import operation_rows, matches_filter, validate_status_filter
     if user.role != RoleCode.PLATFORM_REVIEWER:
         raise AppError("ACCESS_DENIED", 403, "无权执行该操作")
@@ -490,8 +553,11 @@ async def dispatch_queue(session: AsyncSession, user: CurrentUser, *, time_scope
         if row['stage'] != 'UNDER_REVIEW' or row['round_status'] != 'ACTIVE':
             replacement = None
         items.append({
-            **{k: row[k] for k in ('thesis_id', 'stage', 'title', 'student_name', 'discipline_code')},
-            'allowed_actions': ['ASSIGN_EXPERT'] if row['waiting'] else (['REASSIGN_EXPERT'] if replacement else []),
+            **{k: row[k] for k in ('thesis_id', 'thesis_version', 'stage', 'title', 'student_name', 'discipline_code', 'needs_reassignment')},
+            'pending_extension': replacement is not None and replacement['id'] in pending,
+            **({'matching': row['matching']} if 'matching' in row else {}),
+            'allowed_actions': (['ASSIGN_EXPERT'] if row['waiting'] and not row.get('matching', {}).get('waiting')
+                                else ['REASSIGN_EXPERT'] if replacement else []),
             'reassignable_task': {k: replacement[k] for k in ('id', 'expert_id')} if replacement else None,
             'tasks': [{'status': t['status'], **({'deadline':t['deadline']} if 'deadline' in t else {})} for t in row['tasks']
                       if t['status'] in ('INVITED', 'IN_REVIEW', 'SUBMITTED') and (status_filter == 'ALL' or t['status'] == status_filter)],

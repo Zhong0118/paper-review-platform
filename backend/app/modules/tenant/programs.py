@@ -46,15 +46,26 @@ def invalid(message):
     return AppError('VALIDATION_FAILED',422,message)
 
 
-def summary(row):
+async def school_disciplines(session,tenant_id):
+    return {r['code']:r['name'] for r in await list_disciplines(session,tenant_id)}
+
+
+def selectable(item,allowed):
+    return item['active'] and item['official_code'] in allowed
+
+
+def summary(row,allowed):
     return dict(id=str(row.id),year=row.year,revision=row.revision,source=row.source,source_version=row.source_version,
-                count=len(row.entries),published_at=row.created_at.isoformat())
+                count=len(row.entries),active_count=sum(item['active'] for item in row.entries.values()),
+                selectable_count=sum(selectable(item,allowed) for item in row.entries.values()),
+                published_at=row.created_at.isoformat())
 
 
 async def catalogs(session,actor):
     rows=await session.scalars(select(Catalog).where(Catalog.tenant_id==actor.tenant_id)
                                .order_by(Catalog.year.desc(),Catalog.revision.desc()))
-    return [summary(row) for row in rows]
+    allowed=await school_disciplines(session,actor.tenant_id)
+    return [summary(row,allowed) for row in rows]
 
 
 async def inspect(session,actor,body):
@@ -120,7 +131,7 @@ async def publish(session,actor,body,request_id):
     session.add(row);await session.flush()
     await audit.record(session,user=actor,action='catalog.program-publish',object_type='catalog',object_id=str(row.id),
                        request_id=request_id,detail={'year':row.year,'revision':row.revision,'count':len(entries)})
-    return summary(row)
+    return summary(row,await school_disciplines(session,actor.tenant_id))
 
 
 async def binding(session,batch_id):
@@ -133,6 +144,12 @@ async def pin(session,actor,batch_id,body,request_id):
     if row is None or row.tenant_id!=actor.tenant_id: raise AppError('RESOURCE_NOT_FOUND',404,'目录不可见')
     if await binding(session,batch.id) or batch.status not in ('DRAFT','OPEN') or batch.version!=body.expected_version:
         raise AppError('VERSION_CONFLICT',409,'批次已绑定、已关闭或发生变化，请刷新')
+    # 与开放学科配置共用事务锁，固定前按学生此刻可见的范围重新判断。
+    await session.execute(text('SELECT pg_advisory_xact_lock(hashtextextended(:key,0))'),
+                          {'key':f'school-disciplines:{actor.tenant_id}'})
+    allowed=await school_disciplines(session,actor.tenant_id)
+    if not any(selectable(item,allowed) for item in row.entries.values()):
+        raise invalid('该版目录当前没有可选专业，请核对专业启用状态和本校开放学科')
     session.add(BatchProgramBinding(tenant_id=actor.tenant_id,batch_id=batch.id,catalog_id=row.id))
     batch.version+=1
     await audit.record(session,user=actor,action='batch.program-pin',object_type='batch',object_id=str(batch.id),
@@ -150,10 +167,10 @@ async def options(session,actor,thesis_id):
     catalog_id=await binding(session,batch.id)
     if not catalog_id: return {'catalog_id':None,'items':[]}
     catalog=await session.get(Catalog,catalog_id)
-    allowed={r['code']:r['name'] for r in await list_disciplines(session,actor.tenant_id)}
+    allowed=await school_disciplines(session,actor.tenant_id)
     return {'catalog_id':str(catalog.id),'items':[dict(code=k,name=v['name'],official_code=v['official_code'],
             official_name=allowed[v['official_code']]) for k,v in sorted(catalog.entries.items())
-            if v['active'] and v['official_code'] in allowed]}
+            if selectable(v,allowed)]}
 
 
 async def resolve(session,batch_id,tenant_id,key,official_code,official_name,*,required):
@@ -165,7 +182,7 @@ async def resolve(session,batch_id,tenant_id,key,official_code,official_name,*,r
     if catalog_id!=key.catalog_id: raise invalid('所选校内专业不属于本论文批次的目录版本')
     row=await session.get(Catalog,key.catalog_id)
     item=row.entries.get(key.code) if row and row.tenant_id==tenant_id else None
-    allowed={r['code']:r['name'] for r in await list_disciplines(session,tenant_id)}
+    allowed=await school_disciplines(session,tenant_id)
     canonical = allowed.get(item['official_code']) if item else None
     if (not item or not item['active'] or not canonical or
             (official_code is not None and official_code!=item['official_code']) or

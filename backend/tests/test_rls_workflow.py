@@ -236,11 +236,18 @@ async def test_expert_cannot_read_other_actors_results_ready_event_for_same_thes
                                base_url="http://test") as client:
             expert = await login(client, "expert.zhou", runtime.seed_password)
             school = await login(client, "school.wang", runtime.seed_password)
+            student = await login(client, "student.lin", runtime.seed_password)
         school_claims = verified_access_claims(school["access_token"])
         admin = create_engine(_test_url().replace("+asyncpg", "+psycopg"),
                               connect_args={"options": f"-c search_path={runtime.schema}"})
         try:
             with admin.begin() as conn:
+                # The audit actor remains recoverable by the owner, not the business role.
+                expert_event = conn.execute(text("""
+                    SELECT id, actor_id FROM workflow_events
+                    WHERE thesis_id = :thesis AND action = 'results_ready'
+                """), {"thesis": UUID(runtime.thesis_id)}).one()
+                assert expert_event.actor_id == verified_access_claims(expert["access_token"]).user_id
                 tenant_id = conn.scalar(text("""
                     SELECT tenant_id FROM theses WHERE id = :thesis
                 """), {"thesis": UUID(runtime.thesis_id)})
@@ -253,11 +260,19 @@ async def test_expert_cannot_read_other_actors_results_ready_event_for_same_thes
                        "thesis": UUID(runtime.thesis_id), "school": school_claims.user_id})
         finally:
             admin.dispose()
+        for reader in (school, student):
+            async with runtime.session_factory() as session:
+                await bind_candidate_identity(session, verified_access_claims(reader["access_token"]))
+                assert await session.scalar(text('SELECT id FROM workflow_events WHERE id=:id'),
+                                            {'id': expert_event.id}) == expert_event.id
+                with pytest.raises(DBAPIError) as denied:
+                    await session.execute(text('SELECT actor_id FROM workflow_events'))
+                assert denied.value.orig.sqlstate == '42501'
         async with runtime.session_factory() as session:
             await bind_candidate_identity(session, verified_access_claims(expert["access_token"]))
             rows = (await session.execute(text("""
-                SELECT actor_id FROM workflow_events
+                SELECT id FROM workflow_events
                 WHERE thesis_id = :thesis AND action = 'results_ready'
             """), {"thesis": UUID(runtime.thesis_id)})).all()
             assert len(rows) == 1
-            assert rows[0].actor_id == verified_access_claims(expert["access_token"]).user_id
+            assert rows[0].id == expert_event.id

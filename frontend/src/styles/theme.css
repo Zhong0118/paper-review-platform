@@ -1,48 +1,102 @@
 /**
  * @file 设计令牌（Design Tokens）
  * @description
- *    集中定义品牌色、语义色、中性色、字体、圆角与阴影，作为前端视觉的唯一来源。
- *    业务组件一律使用 Tailwind 语义类或 Element Plus 语义变量，禁止硬编码色值。
-
- *    对应文档：docs/ui-design-system.md 第 2 节。
+ *    集中定义品牌色、表面、边框、文字、状态、字体、圆角、阴影与动效，作为前端视觉的唯一来源。
+ *    业务组件使用 Tailwind 语义类或 CSS 变量，不硬编码色值。
+ *    static 让全部令牌始终输出，各页面的 scoped 样式可直接引用。
+ *
+ *    用法与约束见仓库根目录 DESIGN.md。
  */
 
-@theme {
-  /* 品牌主色：学术蓝 */
+@theme static {
+  /* 品牌：学术蓝。悬停和按下逐级加深 */
   --color-primary: #1b4f8a;
-  --color-primary-hover: #2a63a6;
+  --color-primary-hover: #174474;
   --color-primary-active: #123d6b;
-  --color-primary-soft: #e8f0f9;
+  --color-primary-border: #bfd3e8;
+  --color-primary-soft: #e6eff9;
   --color-primary-50: #f4f8fc;
 
-  /* 双盲业务识别色：只用于身份隔离信息轨道 */
+  /* 双盲业务识别色：只用于身份隔离信息 */
   --color-blind-rail: #5b6b7a;
   --color-blind-rail-soft: #edf1f4;
-  --color-paper: #fbfcfe;
-  --color-page: #f2f5f8;
 
-  /* 语义色 */
-  --color-success: #2e7d32;
-  --color-warning: #e65100;
-  --color-danger: #c62828;
-  --color-info: #0288d1;
+  /* 表面：画布 page → 工作面 bg → 纸面 paper（论文与评语） */
+  --color-page: #f3f6fa;
+  --color-bg: #ffffff;
+  --color-paper: #fbfcfe;
+  --color-fill: #f3f6f9;
+  --color-surface-header: #f6f8fb;
+  --color-surface-hover: #f7fafd;
+  --color-surface-selected: #edf4fc;
+  --color-overlay: rgb(22 38 56 / 0.42);
+
+  /* 边框：默认分隔线、控件描边 */
+  --color-border: #dce4ec;
+  --color-border-subtle: #e8edf3;
+  --color-border-strong: #cfd9e5;
+  --color-border-hover: #9fb3c8;
+  --color-focus: #2f6fb5;
+
+  /* 文字 */
+  --color-text-strong: #162638;
+  --color-text-primary: #1f2d3a;
+  --color-text-body: #344960;
+  --color-text-secondary: #52657a;
+  --color-text-tertiary: #667789;
+  --color-text-disabled: #8a98a8;
+  --color-text-inverse: #ffffff;
+
+  /* 语义色：独立文字、图标与线条 */
+  --color-success: #23683a;
+  --color-warning: #a34a08;
+  --color-danger: #b3282d;
+  --color-danger-hover: #931f24;
+  --color-info: #0e6590;
+
+  /* 状态组：fg / bg / border 成套使用 */
+  --color-status-neutral-fg: #455668;
+  --color-status-neutral-bg: #eef2f6;
+  --color-status-neutral-border: #d6dfe8;
+  --color-status-primary-fg: #174474;
+  --color-status-primary-bg: #e6eff9;
+  --color-status-primary-border: #bfd3e8;
+  --color-status-success-fg: #1f5f35;
+  --color-status-success-bg: #e8f4ec;
+  --color-status-success-border: #bcdcc7;
+  --color-status-warning-fg: #8a3f06;
+  --color-status-warning-bg: #fdf2e6;
+  --color-status-warning-border: #f0cda6;
+  --color-status-danger-fg: #9a2126;
+  --color-status-danger-bg: #fcecec;
+  --color-status-danger-border: #ecc0c0;
+  --color-status-info-fg: #0c587d;
+  --color-status-info-bg: #e6f3f9;
+  --color-status-info-border: #b8d9e8;
+  --color-status-processing-fg: #5b4f7e;
+  --color-status-processing-bg: #f2eff8;
+  --color-status-processing-border: #d5cee5;
+
+  /* 图表与地图：同一蓝色由浅到深表示数量或流程先后。idle 未开始，map-empty 未展示 */
+  --color-data-track: #e4ecf5;
+  --color-data-idle: #a9b6c4;
+  --color-data-low: #8fb3d9;
+  --color-data-mid: #4f86bf;
+  --color-data-high: #1b4f8a;
+  --color-map-empty: #eef1f5;
+  --color-map-edge: #a8b8ca;
+  --color-map-point: #0f2f54;
+
+  /* 既有业务别名，保留给已引用的页面 */
   --color-billing-frozen: #a35d12;
   --color-billing-frozen-soft: #fff4e7;
-  --color-result-processing: #675b88;
+  --color-result-processing: #5b4f7e;
   --color-result-processing-soft: #f2eff8;
-
-  /* 中性色 */
-  --color-text-primary: #212121;
-  --color-text-secondary: #616161;
-  --color-text-disabled: #9e9e9e;
-  --color-border: #e0e0e0;
-  --color-fill: #f5f5f5;
-  --color-bg: #ffffff;
 
   /* 字体角色 */
   --font-display: 'Songti SC', 'STSong', 'SimSun', serif;
   --font-body: 'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', sans-serif;
-  --font-data: 'SFMono-Regular', 'Cascadia Code', 'Roboto Mono', monospace;
+  --font-data: 'SFMono-Regular', Menlo, 'Cascadia Code', Consolas, 'Roboto Mono', monospace;
 
   /* 字体层级 */
   --text-h1: 24px;
@@ -52,28 +106,41 @@
   --text-body-sm: 13px;
   --text-caption: 12px;
 
-  /* 圆角 */
+  /* 圆角：标签 xs、控件 sm、面板与弹窗 md、大容器 lg */
+  --radius-xs: 4px;
   --radius-sm: 6px;
   --radius-md: 8px;
   --radius-lg: 12px;
 
-  /* 阴影 */
-  --shadow-sm: 0 1px 2px rgb(0 0 0 / 0.06);
-  --shadow-md: 0 4px 12px rgb(0 0 0 / 0.12);
+  /* 阴影：只给浮层。sm 吸附条，md 弹出面板，lg 对话框与抽屉 */
+  --shadow-sm: 0 1px 2px rgb(22 38 56 / 0.06);
+  --shadow-md: 0 2px 4px rgb(22 38 56 / 0.04), 0 8px 24px rgb(22 38 56 / 0.12);
+  --shadow-lg: 0 4px 8px rgb(22 38 56 / 0.05), 0 20px 48px rgb(22 38 56 / 0.18);
+
+  --ease-standard: cubic-bezier(0.2, 0, 0, 1);
 }
 
-/* R1：改为读 tokens.css，并放进 base 层，让组件上的工具类（如 outline-none + ring）能覆盖 */
-@layer base {
-  :root {
-    color: var(--foreground);
-    background: var(--page);
-    font-family: var(--app-font);
-    font-synthesis: none;
-    text-rendering: optimizeLegibility;
-  }
+:root {
+  --control-height: 2.35rem;
+  --control-height-touch: 2.75rem;
+  --duration-fast: 150ms;
+  --duration-base: 200ms;
 
-  :focus-visible {
-    outline: 3px solid rgb(27 79 138 / 0.28);
-    outline-offset: 2px;
+  color: var(--color-text-primary);
+  background: var(--color-page);
+  font-family: var(--font-body);
+  font-synthesis: none;
+  text-rendering: optimizeLegibility;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --duration-fast: 0ms;
+    --duration-base: 0ms;
   }
+}
+
+:focus-visible {
+  outline: 2px solid var(--color-focus);
+  outline-offset: 2px;
 }

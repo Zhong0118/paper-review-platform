@@ -1,10 +1,13 @@
 import asyncio
+import json
+from hashlib import sha256
 
 import pytest
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
 from app.core.exceptions import AppError
+from app.modules.audit.models import IdempotencyKey
 from app.modules.audit import service as audit_service
 from app.modules.auth.deps import CurrentUser
 from app.modules.user.models import User, UserRoleAssignment
@@ -34,6 +37,25 @@ def test_request_digest_is_stable_for_nested_key_order():
     assert audit_service.request_digest("route", first) == audit_service.request_digest(
         "route", second
     )
+
+
+async def test_account_receipts_are_keyed_and_preserve_legacy_replays(db_session):
+    actor = await _student(db_session)
+    route = "system.create-tenant"
+    data = {"reviewer": {"password": "Synthetic!Secret1"}}
+    old_bytes = json.dumps({"payload": data, "route": route}, sort_keys=True, separators=(",", ":")).encode()
+    legacy = sha256(old_bytes).hexdigest()
+    await audit_service.remember(db_session, actor, "account", route, data, {"id": "stored"})
+    await db_session.flush()
+    row = await db_session.scalar(select(IdempotencyKey).where(IdempotencyKey.key == "account"))
+    assert row.request_hash != legacy and row.request_hash.startswith("h1:")
+    assert audit_service.request_digest("reset", data["reviewer"]).startswith("h1:")
+    for digest in (row.request_hash, legacy):
+        row.request_hash = digest
+        await db_session.flush()
+        assert await audit_service.replay(db_session, actor, "account", route, data) == {"id": "stored"}
+        with pytest.raises(AppError, match="幂等键"):
+            await audit_service.replay(db_session, actor, "account", route, {"reviewer": {"password": "DifferentValue!"}})
 
 
 @pytest.mark.asyncio

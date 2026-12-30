@@ -56,3 +56,14 @@ it('falls back from an unknown URL value and ignores stale response metadata', a
   expect(wrapper.text()).toContain('2025-10-13')
   expect(wrapper.text()).toContain('论文创建日')
 })
+it('shows the Shanghai start date in compact lists without duplicating the older work notice', async () => {
+  const { default: Select } = await import('@/components/app/TimeScopeSelect.vue')
+  const wrapper = mount(Select, { props: {
+    compact: true, modelValue: 'past_year',
+    meta: { scope: 'past_year', from: '2025-10-12T16:00:00Z', asOf: '2026-10-13T04:00:00Z', earlierPending: 1 },
+  } })
+  expect(wrapper.get('[role="note"]').text()).toContain('2025-10-13')
+  expect(wrapper.text()).not.toContain('未结任务可能未显示')
+  await wrapper.setProps({ modelValue: 'all' })
+  expect(wrapper.find('[role="note"]').exists()).toBe(false)
+})

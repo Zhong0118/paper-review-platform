@@ -45,4 +45,4 @@ POST `/api/v1/expert-tasks/{id}/review-checks` `{payload}`；更正路径 `/expe
 
 实施计划：[E02 plan](../plans/2026-10-12-e02-review-comment-checks.md)。需求总表：[两期路线图](../plans/2026-10-12-enhancement-roadmap.md)。
 
-实测与限制：[E02验收记录](../../reviews/2026-10-12-e02-validation.md)。当前审核词表0条，内置规则不代表全面纠错。
+实测与限制见 [E02 验收记录](../../reviews/2026-10-12-e02-validation.md)。E02 验收时审核词表为 0 条。[R11.3](../../CURRENT.md#r113-评语质量检查已本地复验)补充项目试用词条，未经过校方审定，覆盖范围有限。

@@ -1,6 +1,6 @@
 from uuid import UUID
 
-from sqlalchemy import Boolean, ForeignKey, ForeignKeyConstraint, Integer, String, UniqueConstraint
+from sqlalchemy import Boolean, CheckConstraint, ForeignKey, ForeignKeyConstraint, Integer, String, UniqueConstraint
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -48,7 +48,7 @@ class ReviewCorrectionRequest(BaseModel):
     tenant_id: Mapped[UUID] = mapped_column(nullable=False)
     base_result_id: Mapped[UUID] = mapped_column(ForeignKey('review_result_versions.id'), nullable=False)
     base_revision_id: Mapped[UUID | None] = mapped_column(ForeignKey('review_result_revisions.id', use_alter=True), nullable=True)
-    requested_by: Mapped[UUID] = mapped_column(ForeignKey('users.id'), nullable=False)
+    requested_by: Mapped[UUID] = mapped_column(ForeignKey('users.id'), nullable=False, deferred=True)
     decided_by: Mapped[UUID | None] = mapped_column(ForeignKey('users.id'), nullable=True)
     status: Mapped[str] = mapped_column(String(32), nullable=False, default='REQUESTED')
     version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
@@ -85,3 +85,15 @@ class ReviewResultRevision(BaseModel):
     total: Mapped[int] = mapped_column(Integer, nullable=False)
     check_summary: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
     rule_snapshot: Mapped[dict] = mapped_column(JSONB, nullable=False)
+
+
+class ReviewCheckReceipt(BaseModel):
+    """Full acknowledgement, split from the anonymous result by its insert trigger."""
+    __tablename__ = 'review_check_receipts'
+    __table_args__ = (CheckConstraint('num_nonnulls(version_id, revision_id) = 1'),)
+
+    version_id: Mapped[UUID | None] = mapped_column(
+        ForeignKey('review_result_versions.id', deferrable=True, initially='DEFERRED'), unique=True)
+    revision_id: Mapped[UUID | None] = mapped_column(
+        ForeignKey('review_result_revisions.id', deferrable=True, initially='DEFERRED'), unique=True)
+    receipt: Mapped[dict] = mapped_column(JSONB, nullable=False)

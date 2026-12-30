@@ -11,10 +11,10 @@ defineProps<{ pass: number; reviewRequired: number; failed: number }>()
 </template>
 
 <style scoped>
-.check-panel { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); border: 1px solid #dce3e9; background: white; }
-.check-panel div { padding: 0.8rem 1rem; border-right: 1px solid #e3e8ec; }
+.check-panel { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); border: 1px solid var(--color-border); border-radius: var(--radius-md); background: var(--color-bg); }
+.check-panel div { padding: 0.75rem 1rem; border-right: 1px solid var(--color-border-subtle); }
 .check-panel div:last-child { border-right: 0; }
 .check-panel span, .check-panel strong { display: block; }
-.check-panel span { color: #74818c; font-size: 0.7rem; }
-.check-panel strong { margin-top: 0.15rem; color: #263744; font-family: var(--font-data); font-size: 1.35rem; }
+.check-panel span { color: var(--color-text-secondary); font-size: 0.75rem; }
+.check-panel strong { margin-top: 0.125rem; color: var(--color-text-strong); font-size: 1.25rem; font-weight: 600; font-variant-numeric: tabular-nums; }
 </style>

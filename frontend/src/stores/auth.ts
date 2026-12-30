@@ -5,7 +5,7 @@
 import { computed, ref } from 'vue'
 import { defineStore } from 'pinia'
 
-import { fetchMe, loginWithPassword, logoutSession, type LoginUser } from '@/api/auth'
+import { loginWithPassword, logoutSession, refreshSession, type LoginUser } from '@/api/auth'
 import { defaultRouteByRole } from '@/router/menus'
 import type { RoleCode } from '@/types/roles'
 
@@ -17,7 +17,6 @@ export interface AuthUser {
   username?: string | null
   tenantId?: string | null
   tenantCode?: string | null
-  tenantName?: string | null
 }
 
 const ACCESS_KEY = 'pr.access_token'
@@ -35,9 +34,12 @@ function readUser(): AuthUser | null {
 }
 
 export const useAuthStore = defineStore('auth', () => {
-  const accessToken = ref<string | null>(sessionStorage.getItem(ACCESS_KEY))
-  const refreshToken = ref<string | null>(sessionStorage.getItem(REFRESH_KEY))
-  const user = ref<AuthUser | null>(readUser())
+  const accessToken = ref<string | null>(null)
+  const refreshToken = ref<string | null>(null)
+  const user = ref<AuthUser | null>(null)
+
+  const sessionVersion = ref(0)
+  let renewing: Promise<void> | undefined
 
   function persist() {
     if (accessToken.value) sessionStorage.setItem(ACCESS_KEY, accessToken.value)
@@ -49,13 +51,17 @@ export const useAuthStore = defineStore('auth', () => {
   }
 
   function setSession(token: string, currentUser: AuthUser, refresh?: string): void {
+    sessionVersion.value++
+    renewing = undefined
     accessToken.value = token
     user.value = currentUser
-    if (refresh !== undefined) refreshToken.value = refresh
+    refreshToken.value = refresh ?? null
     persist()
   }
 
   function clearSession(): void {
+    sessionVersion.value++
+    renewing = undefined
     accessToken.value = null
     refreshToken.value = null
     user.value = null
@@ -63,10 +69,16 @@ export const useAuthStore = defineStore('auth', () => {
   }
 
   function hydrateFromStorage(): void {
+    const stored = readUser()
+    if (stored?.demo && import.meta.env.VITE_DEMO_MODE !== 'true') {
+      clearSession()
+      return
+    }
     accessToken.value = sessionStorage.getItem(ACCESS_KEY)
     refreshToken.value = sessionStorage.getItem(REFRESH_KEY)
-    user.value = readUser()
+    user.value = stored
   }
+  hydrateFromStorage()
 
   const demoNames: Record<RoleCode, string> = {
     system_admin: '系统管理员',
@@ -101,32 +113,41 @@ export const useAuthStore = defineStore('auth', () => {
       },
       result.refresh_token,
     )
-    await loadTenantName()
   }
 
-  /** 外壳显示学校名称用（F1 · A1）：登录响应只有学校代码，名称从 /me 补读；失败不影响登录，外壳退回显示代码。 */
-  async function loadTenantName(): Promise<void> {
-    if (!user.value?.tenantId) return
-    try {
-      const me = await fetchMe({ quiet: true })
-      if (me?.tenant_name && user.value) {
-        user.value = { ...user.value, tenantName: me.tenant_name }
-        persist()
+  // Rotating a refresh token is single-use. Share one request within a login only.
+  function renewSession() {
+    const token = refreshToken.value
+    if (!token || user.value?.demo) return
+    if (renewing) return renewing
+    const version = sessionVersion.value
+    renewing = refreshSession(token).then(async result => {
+      const current = user.value
+      if (sessionVersion.value !== version || !current || current.id !== result.user.id ||
+          current.role !== result.user.role || (current.tenantId ?? null) !== result.user.tenant_id) {
+        if (version === sessionVersion.value) clearSession()
+        await logoutSession(result.refresh_token)
+        return
       }
-    } catch {
-      /* 保留学校代码 */
-    }
+      accessToken.value = result.access_token
+      refreshToken.value = result.refresh_token
+      persist()
+    }).finally(() => {
+      if (sessionVersion.value === version) renewing = undefined
+    })
+    return renewing
   }
 
   async function logout(): Promise<void> {
-    if (refreshToken.value && !user.value?.demo) {
+    const token = user.value?.demo ? null : refreshToken.value
+    clearSession()
+    if (token) {
       try {
-        await logoutSession(refreshToken.value)
+        await logoutSession(token)
       } catch {
-        /* still clear locally */
+        // This tab is already signed out. The request layer reports network errors.
       }
     }
-    clearSession()
   }
 
   const defaultRoute = computed(() => (user.value ? defaultRouteByRole[user.value.role] : '/login'))
@@ -136,6 +157,8 @@ export const useAuthStore = defineStore('auth', () => {
     refreshToken,
     user,
     defaultRoute,
+    sessionVersion,
+    renewSession,
     setSession,
     clearSession,
     hydrateFromStorage,

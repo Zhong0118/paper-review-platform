@@ -1,3 +1,4 @@
+import { appRoutes } from './routes'
 import type { NavigationItem, RoleCode } from '@/types/roles'
 
 export const defaultRouteByRole: Record<RoleCode, string> = {
@@ -9,14 +10,7 @@ export const defaultRouteByRole: Record<RoleCode, string> = {
   expert: '/expert/tasks',
 }
 
-const LIVE_PATHS: Partial<Record<RoleCode, string[]>> = {
-  school_reviewer: ['/school/preparation', '/school/progress', '/school/results', '/school/objections', '/school/batch-rules', '/school/members', '/school/disciplines', '/school/sensitive-terms'],
-  platform_reviewer: ['/platform/dispatch', '/platform/experts', '/platform/corrections'],
-  student: ['/student/dashboard', '/student/results'],
-  supervisor: ['/supervisor/results'],
-  expert: ['/expert/tasks'],
-  system_admin: ['/system/tenants', '/system/catalog'],
-}
+const livePaths = new Set(appRoutes.filter(route => !route.meta?.demoOnly).map(route => route.path))
 
 export const menusByRole: Partial<Record<RoleCode, NavigationItem[]>> = {
   school_reviewer: [
@@ -48,7 +42,6 @@ export const menusByRole: Partial<Record<RoleCode, NavigationItem[]>> = {
     { label: '个人资料与资格', path: '/expert/profile' },
     { label: '消息通知', path: '/notifications' },
   ],
-  system_admin: [{ label: '学校管理', path: '/system/tenants' }],
 }
 
 export function portalMenus(
@@ -57,11 +50,15 @@ export function portalMenus(
 ): NavigationItem[] {
   const items = menusByRole[role] ?? []
   if (demoEnabled) return items
-  const allowed = new Set(LIVE_PATHS[role] ?? [])
-  const liveItems = role === 'school_reviewer'
-    ? [...items, { label: '成员与送审资格', path: '/school/members' }, {label:'本校送审学科',path:'/school/disciplines'}, {label:'材料检测词表',path:'/school/sensitive-terms'}]
-    : role === 'system_admin'
-      ? [...items, { label: '官方基础目录', path: '/system/catalog' }]
-      : items
-  return liveItems.filter((item) => allowed.has(item.path)).map(({ badge, ...item }) => item)
+  const liveItems = [...items]
+  if (role === 'school_reviewer') liveItems.push(
+    { label: '评审统计', path: '/school/statistics' },
+    { label: '格式检测', path: '/school/format-checks' },
+    { label: '成员与送审资格', path: '/school/members' },
+    { label: '本校送审学科', path: '/school/disciplines' },
+    { label: '材料检测规则', path: '/school/sensitive-terms' },
+  )
+  if (role === 'platform_reviewer') liveItems.push({ label: '接评分析', path: '/platform/statistics' })
+  if (role === 'student') liveItems.push({ label: '格式检测', path: '/student/format-checks' })
+  return liveItems.filter((item) => livePaths.has(item.path)).map(({ badge, ...item }) => item)
 }

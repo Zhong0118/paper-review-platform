@@ -1,4 +1,5 @@
-import { httpApi, type RequestOptions } from './request'
+import { httpApi } from './request'
+import type { ReviewBatch } from './schoolOperations'
 
 export interface LoginUser {
   id: string
@@ -7,8 +8,6 @@ export interface LoginUser {
   role: string
   tenant_id: string | null
   tenant_code: string | null
-  /** 只有 /me 返回；登录响应不带（认证库角色无权读学校名称列）。 */
-  tenant_name?: string | null
 }
 
 export interface LoginResult {
@@ -20,32 +19,38 @@ export interface LoginResult {
 }
 
 export function loginWithPassword(username: string, password: string) {
-  // 登录页在表单里原位说明失败原因，不再另弹全局提示
-  return httpApi.post<LoginResult>('/auth/login', { username, password }, { quiet: true })
+  return httpApi.post<LoginResult>('/auth/login', { username, password })
+}
+
+export function refreshSession(refreshToken: string) {
+  return httpApi.post<LoginResult>('/auth/refresh', { refresh_token: refreshToken })
 }
 
 export function logoutSession(refreshToken: string) {
   return httpApi.post('/auth/logout', { refresh_token: refreshToken })
 }
 
-export function fetchMe(options?: RequestOptions) {
-  return httpApi.get<LoginUser>('/me', options)
+export function fetchMe() {
+  return httpApi.get<LoginUser>('/me')
 }
 
 export interface Eligibility {
   eligible: boolean
-  status: string
+  status: 'ELIGIBLE' | 'SUSPENDED' | 'UNASSIGNED'
   student_no: string
   student_name: string
   supervisor_name: string | null
   degree_type: string | null
   tenant_name: string
   college_name: string
-  batch_id: string
+  batch_id: string | null
+  batch_code?: string | null
+  active_thesis_id: string | null
+  batch_status: ReviewBatch['status'] | null
   batch_name: string
   deadline: string
 }
 
-export function fetchEligibility(options?: RequestOptions) {
-  return httpApi.get<Eligibility>('/me/eligibility', options)
+export function fetchEligibility() {
+  return httpApi.get<Eligibility>('/me/eligibility')
 }

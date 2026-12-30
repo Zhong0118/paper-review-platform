@@ -2,19 +2,20 @@
 from datetime import datetime, timezone
 from uuid import UUID
 
-from sqlalchemy import select, func
+from sqlalchemy import any_, select, func
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.exceptions import AppError
 from app.modules.audit import service as audit
 from app.modules.auth.deps import CurrentUser
 from app.modules.dispatch.models import ExpertTask, ReviewRound
+from app.modules.dispatch.projection import correctable_round
 from app.modules.dispatch.service import get_task_for_expert
 from app.modules.result.models import ResultPublication, ResultSummary
 from app.modules.result.service import publication_snapshot
 from app.modules.review.models import (ReviewCorrectionRequest as Correction,
     ReviewCorrectionNote as Note, ReviewResultRevision as Revision, ReviewResultVersion)
-from app.modules.review.service import ReviewPayload, validate_for_submit, total_score
+from app.modules.review.service import ReviewDraftPayload, ReviewPayload, validate_score_ranges, validate_for_submit, total_score
 from app.modules.thesis.models import Thesis
 
 OPEN = ('REQUESTED', 'APPROVED', 'AWAITING_SCHOOL')
@@ -43,9 +44,53 @@ async def effective_revision(session, task_id):
         .order_by(Revision.revision_no.desc()).limit(1))).scalar_one_or_none()
 
 
-async def serialize(session, row, user):
-    revision = (await session.execute(select(Revision).where(Revision.request_id == row.id))).scalar_one_or_none()
-    notes = (await session.execute(select(Note).where(Note.request_id == row.id).order_by(Note.created_at))).scalars()
+async def serialize_requests(session: AsyncSession, rows, user: CurrentUser):
+    """Batch related reads under the caller's RLS policies, preserving request order."""
+    if not rows:
+        return []
+    request_ids = [row.id for row in rows]
+    notes = {}
+    notes_query = select(Note).where(Note.request_id == any_(request_ids)).order_by(Note.created_at, Note.id)
+    for note in await session.scalars(notes_query):
+        notes.setdefault(note.request_id, []).append(note)
+
+    school = user.role == 'school_reviewer'
+    revision_filter = Revision.request_id == any_(request_ids)
+    if school:
+        prior_ids = [row.base_revision_id for row in rows if row.base_revision_id]
+        if prior_ids:
+            revision_filter |= Revision.id == any_(prior_ids)
+    revisions = {r.request_id: r for r in await session.scalars(select(Revision).where(revision_filter))}
+
+    theses, closed_tasks = {}, set()
+    if school or user.role == 'platform_reviewer':
+        task_ids = list({row.task_id for row in rows})
+        tasks_query = select(ExpertTask.id, ExpertTask.thesis_id, correctable_round(ExpertTask.round_id)).where(
+            ExpertTask.id == any_(task_ids))
+        for task_id, thesis_id, available in await session.execute(tasks_query):
+            theses[task_id] = thesis_id
+            if not available:
+                closed_tasks.add(task_id)
+
+    originals, prior = {}, {}
+    if school:
+        prior = {r.id: r for r in revisions.values()}
+        base_ids = list({row.base_result_id for row in rows if not row.base_revision_id})
+        if base_ids:
+            results = select(ReviewResultVersion).where(ReviewResultVersion.id == any_(base_ids))
+            originals = {r.id: r for r in await session.scalars(results)}
+
+    records = []
+    for row in rows:
+        base = prior.get(row.base_revision_id) if row.base_revision_id else originals.get(row.base_result_id)
+        record = serialize(row, user, notes.get(row.id, []), revisions.get(row.id), theses.get(row.task_id), base)
+        if row.task_id in closed_tasks:
+            record['round_closed'] = True
+        records.append(record)
+    return records
+
+
+def serialize(row, user, notes, revision, thesis_id, base):
     data = {'id': str(row.id), 'task_id': str(row.task_id), 'status': row.status,
             'version': row.version, 'base_result_id': str(row.base_result_id),
             'base_revision_id': str(row.base_revision_id) if row.base_revision_id else None,
@@ -59,11 +104,10 @@ async def serialize(session, row, user):
     if user.role == 'expert':
         data['draft_payload'] = row.draft_payload
     if user.role in ('school_reviewer', 'platform_reviewer'):
-        task = await session.get(ExpertTask, row.task_id)
-        data['thesis_id'] = str(task.thesis_id)
+        if thesis_id is None:
+            raise hidden()
+        data['thesis_id'] = str(thesis_id)
     if user.role == 'school_reviewer':
-        base = (await session.get(Revision, row.base_revision_id) if row.base_revision_id
-                else await session.get(ReviewResultVersion, row.base_result_id))
         data['before'] = {'total': base.total, 'payload': {**base.scores, **base.comments}} if base else None
     return data
 
@@ -77,15 +121,19 @@ async def list_for_task(session, user, task_id):
     rows = (await session.execute(select(Correction).where(Correction.task_id == task.id)
         .order_by(Correction.created_at.desc()))).scalars().all()
     return {'base_result_id': str(base.id), 'base_revision_id': str(revision.id) if revision else None,
+            'round_closed': not await session.scalar(select(correctable_round(task.round_id))),
             'current_payload': {**(revision or base).scores, **(revision or base).comments},
-            'requests': [await serialize(session, row, user) for row in rows]}
+            'requests': await serialize_requests(session, rows, user)}
 
 
-async def list_requests(session, user):
+async def list_requests(session, user, *, thesis_id: UUID | None = None):
     if user.role not in ('school_reviewer', 'platform_reviewer'):
         raise hidden()
-    rows = (await session.execute(select(Correction).order_by(Correction.created_at.desc()))).scalars().all()
-    return [await serialize(session, row, user) for row in rows]
+    query = select(Correction)
+    if thesis_id is not None:
+        query = query.join(ExpertTask, ExpertTask.id == Correction.task_id).where(ExpertTask.thesis_id == thesis_id)
+    rows = (await session.scalars(query.order_by(Correction.created_at.desc(), Correction.id.desc()))).all()
+    return await serialize_requests(session, rows, user)
 
 
 async def command(session: AsyncSession, user: CurrentUser, action: str, target: UUID,
@@ -120,10 +168,14 @@ async def command(session: AsyncSession, user: CurrentUser, action: str, target:
     digest = {'target': str(target), **body}
     cached = await audit.replay(session, user, key, f'correction:{action}', digest, wait=False)
     if cached is not None:
+        revision = cached.get('revision')
+        if revision and revision.get('check_summary'):
+            from app.modules.review.comment_checks import anonymous_summary
+            return {**cached, 'revision': {**revision, 'check_summary': anonymous_summary(revision['check_summary'])}}
         return cached
     round_ = await session.get(ReviewRound, task.round_id)
     if (task.status != 'SUBMITTED' or thesis.stage not in ('RESULT_PROCESSING', 'COMPLETED')
-            or round_ is None or round_.thesis_version_id != thesis.current_version_id):
+            or round_ is None or round_.status == 'CANCELLED' or round_.thesis_version_id != thesis.current_version_id):
         raise conflict('当前论文或评阅任务不允许更正')
     if row is not None and body['version'] != row.version:
         raise AppError('VERSION_CONFLICT', 409, '版本已变化，请刷新后重试')
@@ -151,12 +203,15 @@ async def command(session: AsyncSession, user: CurrentUser, action: str, target:
         row.status = 'CANCELLED'
     elif action in ('draft', 'submit'):
         if row.status != 'APPROVED': raise conflict()
-        payload = ReviewPayload(**body['payload'])
-        if action == 'submit':
+        if action == 'draft':
+            payload = ReviewDraftPayload(**body['payload'])
+            validate_score_ranges(payload, round_.rule_snapshot)
+        else:
+            payload = ReviewPayload(**body['payload'])
             validate_for_submit(payload, round_.rule_snapshot)
             from app.modules.review.comment_checks import confirm_checks
             from app.modules.review.comment_similarity import checked_report
-            report = await checked_report(session, user, task.id, payload.model_dump(), round_.rule_snapshot)
+            report = await checked_report(session, user, task, round_, payload.model_dump())
             check_summary = confirm_checks(payload.model_dump(), round_.rule_snapshot, body.get('check_ack'), user.id, report=report)
             score_keys = [d['key'] for d in round_.rule_snapshot['dimensions']]
             data = payload.model_dump()
@@ -189,6 +244,10 @@ async def command(session: AsyncSession, user: CurrentUser, action: str, target:
                 session.add(ResultPublication(summary_id=summary.id, published_by=user.id,
                     published_at=datetime.now(timezone.utc), snapshot=snapshot,
                     publication_no=previous.publication_no + 1, replaces_id=previous.id))
+            else:
+                # The effective result changed while still awaiting first publication.
+                # Invalidate confirmations based on the old score under the existing thesis lock.
+                thesis.version += 1
             row.status = 'ACTIVATED'
         else:
             row.status = 'SCHOOL_REJECTED'
@@ -199,7 +258,7 @@ async def command(session: AsyncSession, user: CurrentUser, action: str, target:
     if note_kind:
         session.add(Note(request_id=row.id, author_id=user.id, note_kind=note_kind, reason=body['reason']))
         await session.flush()
-    data = await serialize(session, row, user)
+    data, = await serialize_requests(session, [row], user)
     await audit.record(session, user=user, action=f'correction_{action}', object_type='review_correction',
         object_id=str(row.id), request_id=request_id, detail={'status': row.status, 'version': row.version})
     await audit.remember(session, user, key, f'correction:{action}', digest, data)

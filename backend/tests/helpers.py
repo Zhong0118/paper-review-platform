@@ -20,6 +20,19 @@ async def login(client: AsyncClient, username: str, password: str | None = None)
     return res.json()["data"]
 
 
+async def assignment_payload(client: AsyncClient, platform: dict, thesis_id: str, username_or_id: str) -> dict:
+    res = await client.get(
+        "/api/v1/platform-review/dispatch-candidates", params={"thesis_id": thesis_id}, headers=auth(platform),
+    )
+    assert res.status_code == 200, res.text
+    row = next(c for c in res.json()["data"] if username_or_id in (c["username"], c["expert_id"]))
+    return {
+        "expert_id": row["expert_id"],
+        "expected_expert_version": row["candidate_version"],
+        "expected_thesis_version": row["thesis_version"],
+    }
+
+
 async def create_draft(client: AsyncClient, tokens: dict, **overrides) -> dict:
     payload = {
         "title": "面向多校盲审的论文提交门禁",
@@ -45,7 +58,7 @@ async def attach_files(
     anonymous_name: str = "anonymous.pdf",
     original_type: str = "application/pdf",
     anonymous_type: str = "application/pdf",
-) -> None:
+) -> str:
     detail = await client.get(f"/api/v1/theses/{thesis_id}", headers=auth(tokens))
     assert detail.status_code == 200, detail.text
     revision = detail.json()["data"]["current_version"]["content_revision"]
@@ -66,6 +79,7 @@ async def attach_files(
         done = await client.post(f"/api/v1/files/{file_id}:complete", headers={**auth(tokens), "If-Draft-Revision": revision})
         assert done.status_code == 200, done.text
         revision = done.json()["data"]["content_revision"]
+    return revision
 
 
 async def submit_current_draft(client, endpoint, *, headers, json):
@@ -74,6 +88,13 @@ async def submit_current_draft(client, endpoint, *, headers, json):
     assert snapshot.status_code == 200, snapshot.text
     revision = snapshot.json()["data"]["current_version"]["content_revision"]
     return await client.post(endpoint, headers=headers, json={**json, "expected_content_revision": revision})
+
+
+async def confirm_current_report(client, endpoint, *, headers, json):
+    snapshot = await client.get(endpoint.removesuffix(":confirm-anonymization"), headers=headers)
+    assert snapshot.status_code == 200, snapshot.text
+    report_id = snapshot.json()["data"]["anonymization"]["report_id"]
+    return await client.post(endpoint, headers=headers, json={**json, "expected_report_id": report_id})
 
 
 async def ready_thesis(client: AsyncClient, seed: SimpleNamespace) -> tuple[dict, dict, dict]:
@@ -87,7 +108,7 @@ async def ready_thesis(client: AsyncClient, seed: SimpleNamespace) -> tuple[dict
         json={"version": thesis["version"]},
     )
     assert submitted.status_code == 200, submitted.text
-    confirmed = await client.post(
+    confirmed = await confirm_current_report(client,
         f"/api/v1/school-review/theses/{thesis['id']}:confirm-anonymization",
         headers=auth(school, idempotency=f"c-{thesis['id'][:8]}"),
         json={"decision": "PASS", "version": submitted.json()["data"]["version"]},
@@ -97,8 +118,6 @@ async def ready_thesis(client: AsyncClient, seed: SimpleNamespace) -> tuple[dict
 
 
 async def accepted_task(client: AsyncClient, seed: SimpleNamespace) -> tuple[dict, dict, str]:
-    from tests.test_dispatch import expert_id
-
     student, school, thesis = await ready_thesis(client, seed)
     platform = await login(client, "platform.chen", seed.password)
     expert_user = await login(client, "expert.zhou", seed.password)
@@ -107,11 +126,11 @@ async def accepted_task(client: AsyncClient, seed: SimpleNamespace) -> tuple[dic
         headers=auth(school, idempotency=f"cd-{thesis['id'][:8]}"),
         json={"version": thesis["version"]},
     )
-    zhou = await expert_id(client, platform, thesis["id"], "zhou")
+    zhou = await assignment_payload(client, platform, thesis["id"], "expert.zhou")
     assigned = await client.post(
         f"/api/v1/platform-review/theses/{thesis['id']}:assign",
         headers=auth(platform, idempotency=f"as-{thesis['id'][:8]}"),
-        json={"expert_id": zhou},
+        json=zhou,
     )
     assert assigned.status_code == 200, assigned.text
     task_id = assigned.json()["data"]["task"]["id"]

@@ -7,6 +7,10 @@ import { createScenarioService, EXPERT_PERSONA_ID } from '@/demo/scenarioService
 import { scenarioServiceKey } from '@/demo/serviceProvider'
 import type { ScenarioService, StorageLike } from '@/demo/types'
 
+import ExpertTasksPage from '@/modules/review/pages/ExpertTasksPage.vue'
+import ReviewWorkspacePage from '@/modules/review/pages/ReviewWorkspacePage.vue'
+import ExpertProfilePage from '@/modules/review/pages/ExpertProfilePage.vue'
+import ExpertFinancePage from '@/modules/review/pages/ExpertFinancePage.vue'
 import ExpertDemoScenarioController from '@/modules/expert-management/components/ExpertDemoScenarioController.vue'
 
 enableAutoUnmount(afterEach)
@@ -315,7 +319,7 @@ describe('expert demo scenario controller', () => {
   it('locks the real page background while reset confirmation is open', async () => {
     vi.stubEnv('VITE_DEMO_MODE', 'true')
     const service = createScenarioService({ storage: createMemoryStorage(), demoMode: true })
-    const Page = (await import('@/modules/review/pages/ExpertTasksPage.vue')).default
+    const Page = ExpertTasksPage
     const router = createRouter({
       history: createMemoryHistory(),
       routes: [{ path: '/expert/tasks', component: Page }],
@@ -367,38 +371,39 @@ describe('expert demo scenario controller', () => {
     }
   })
 
-  it.each([
+  const pages = [
     {
       path: '/expert/tasks',
-      page: () => import('@/modules/review/pages/ExpertTasksPage.vue'),
+      page: ExpertTasksPage,
       action: '[data-scenario="REJECTED"]',
       expected: '[data-expert-task="task-e-2026-042"]',
     },
     {
       path: '/expert/review',
-      page: () => import('@/modules/review/pages/ReviewWorkspacePage.vue'),
+      page: ReviewWorkspacePage,
       // 提交后只读视图的「申请更正」入口：需 SUBMITTED 快照（IN_REVIEW 快照无该按钮）。
       action: '[data-scenario="SUBMITTED"]',
       expected: '[data-action="open-correction-dialog"]',
     },
     {
       path: '/expert/profile',
-      page: () => import('@/modules/review/pages/ExpertProfilePage.vue'),
+      page: ExpertProfilePage,
       // 模板切换后任务投影重读（个人资料页展示本人任务无关，但 @changed 触发 loadProfile 重读）。
       action: '[data-template="INNOVATION_WEIGHTED"]',
       expected: '[data-qualification-status]',
     },
     {
       path: '/expert/finance',
-      page: () => import('@/modules/review/pages/ExpertFinancePage.vue'),
+      page: ExpertFinancePage,
       // 文件校验状态切换（余额额度辅助场景在运营端控制器，见设计 §7）。
       action: '[data-file-validation="INVALID"]',
       expected: '[data-account="available"]',
     },
-  ])('refreshes the real service projection on $path after a demo change', async (entry) => {
+  ]
+  it.each(pages)('refreshes the real service projection on $path after a demo change', async (entry) => {
     vi.stubEnv('VITE_DEMO_MODE', 'true')
     const service = createScenarioService({ storage: createMemoryStorage(), demoMode: true })
-    const Page = (await entry.page()).default
+    const Page = entry.page
     const router = createRouter({
       history: createMemoryHistory(),
       routes: [
@@ -429,16 +434,10 @@ describe('expert demo scenario controller', () => {
     expect(wrapper.get(entry.expected).exists()).toBe(true)
   })
 
-  it.each([
-    ['/expert/tasks', () => import('@/modules/review/pages/ExpertTasksPage.vue')],
-    ['/expert/review', () => import('@/modules/review/pages/ReviewWorkspacePage.vue')],
-    ['/expert/profile', () => import('@/modules/review/pages/ExpertProfilePage.vue')],
-    ['/expert/finance', () => import('@/modules/review/pages/ExpertFinancePage.vue')],
-  ])(
-    'does not expose the demo controller on %s when the env gate is false',
-    async (path, loadPage) => {
+  it.each(pages)(
+    'does not expose the demo controller on $path when the env gate is false',
+    async ({ path, page: Page }) => {
       vi.stubEnv('VITE_DEMO_MODE', 'false')
-      const Page = (await loadPage()).default
       const router = createRouter({
         history: createMemoryHistory(),
         routes: [

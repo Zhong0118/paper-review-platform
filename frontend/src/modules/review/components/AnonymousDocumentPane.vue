@@ -1,9 +1,9 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
 import { useScenarioService } from '@/demo/serviceProvider'
-import type { ExpertDemoFileValidationScenario, ExpertTaskSummary } from '@/demo/types'
+import type { ExpertDemoFileValidationScenario } from '@/demo/types'
 
-const props = defineProps<{ task?: ExpertTaskSummary | null }>()
+const props = defineProps<{ task?: { anonymousTitle: string; anonymousId: string } | null }>()
 
 /**
  * 匿名版文件校验状态（Task 10 辅助投影，演示只读、不读取正文）：

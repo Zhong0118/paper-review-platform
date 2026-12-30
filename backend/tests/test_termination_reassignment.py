@@ -8,7 +8,7 @@ from sqlalchemy import select
 from app.modules.dispatch.models import ExpertTask, ReviewRound
 from app.modules.expert.models import Expert
 from app.modules.user.models import User
-from tests.helpers import accepted_task, auth, login, published_thesis
+from tests.helpers import accepted_task, attach_files, auth, create_draft, login, published_thesis
 from tests.test_review import VALID_DRAFT
 from app.core.config import get_settings
 from app.core.exceptions import AppError
@@ -25,6 +25,36 @@ async def context(client, seed, db_session):
     thesis = (await client.get('/api/v1/theses', headers=auth(student))).json()['data'][0]
     qian = (await db_session.execute(select(Expert).join(User, User.id == Expert.user_id).where(User.username == 'expert.qian'))).scalar_one()
     return expert, student, school, platform, thesis, tid, qian
+
+
+@pytest.mark.asyncio
+async def test_draft_termination_requires_the_content_seen_by_school(client, seed):
+    student = await login(client, 'student.lin', seed.password)
+    school = await login(client, 'school.wang', seed.password)
+    draft = await create_draft(client, student)
+    path = f"/api/v1/school-review/theses/{draft['id']}"
+    body = {'version': draft['version'], 'reason': '本次评审取消'}
+    old = draft['current_version']
+    fields = {key: old[key] for key in ('abstract', 'keywords', 'discipline_code', 'discipline_name')}
+    changed = await client.patch(f"/api/v1/theses/{draft['id']}", headers=auth(student), json={
+        **fields, 'title': '新题目', 'expected_content_revision': old['content_revision'],
+    })
+    assert changed.status_code == 200
+    for revision in (old['content_revision'], None):
+        payload = {**body, 'expected_content_revision': revision} if revision else body
+        response = await client.post(path + ':terminate', headers=auth(school), json=payload)
+        assert response.status_code == 409 and response.json()['code'] == 'VERSION_CONFLICT'
+    fresh = (await client.get(path, headers=auth(school))).json()['data']
+    assert fresh['stage'] == 'DRAFT' and fresh['current_version']['title'] == '新题目'
+    body['expected_content_revision'] = fresh['current_version']['content_revision']
+    await attach_files(client, student, draft['id'])
+    assert (await client.post(path + ':terminate', headers=auth(school), json=body)).status_code == 409
+    current = (await client.get(path, headers=auth(school))).json()['data']
+    body['expected_content_revision'] = current['current_version']['content_revision']
+    headers = auth(school, 'terminate-confirmed-draft')
+    response = await client.post(path + ':terminate', headers=headers, json=body)
+    assert response.status_code == 200 and response.json()['data']['stage'] == 'TERMINATED'
+    assert (await client.post(path + ':terminate', headers=headers, json=body)).json()['data'] == response.json()['data']
 
 
 @pytest.mark.asyncio

@@ -8,7 +8,6 @@ defineProps<{ thesis: DispatchThesisSeed | null }>()
   <section class="dispatch-detail" data-dispatch-detail aria-label="派单详情">
     <template v-if="thesis">
       <header>
-        <span>DISPATCH DETAIL</span>
         <h2>派单详情</h2>
         <code v-if="thesis.anonymousId">{{ thesis.anonymousId }}</code>
       </header>
@@ -55,81 +54,16 @@ defineProps<{ thesis: DispatchThesisSeed | null }>()
 </template>
 
 <style scoped>
-.dispatch-detail {
-  padding: 1rem;
-  border: 1px solid #cbd8e3;
-  background: #f7fafc;
-}
-.dispatch-detail header {
-  display: flex;
-  align-items: center;
-  gap: 0.6rem;
-  padding-bottom: 0.7rem;
-  border-bottom: 1px solid #dce4ea;
-}
-.dispatch-detail header span {
-  color: #687682;
-  font-family: var(--font-data);
-  font-size: 0.65rem;
-  letter-spacing: 0.12em;
-}
-.dispatch-detail header h2 {
-  margin: 0;
-  color: #263744;
-  font-family: var(--font-display);
-  font-size: 0.95rem;
-}
-.dispatch-detail header code {
-  margin-left: auto;
-  color: #1b4f8a;
-  font-family: var(--font-data);
-  font-size: 0.7rem;
-}
-.dispatch-detail__grid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 0.6rem 1rem;
-  margin: 0.9rem 0;
-}
-.dispatch-detail__grid .span-2 {
-  grid-column: span 2;
-}
-.dispatch-detail__grid dt {
-  color: #78848e;
-  font-size: 0.68rem;
-}
-.dispatch-detail__grid dd {
-  margin: 0.2rem 0 0;
-  color: #3e4e5a;
-  font-size: 0.74rem;
-  line-height: 1.55;
-}
-.dispatch-detail__grid .keywords {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.3rem;
-}
-.tag {
-  display: inline-flex;
-  padding: 0.16rem 0.42rem;
-  border-radius: 999px;
-  background: #e8f0f9;
-  color: #174c7c;
-  font-size: 0.68rem;
-}
-.dispatch-detail__note {
-  margin: 0;
-  padding-top: 0.6rem;
-  border-top: 1px solid #dce4ea;
-  color: #77838d;
-  font-size: 0.68rem;
-  line-height: 1.5;
-}
-.dispatch-detail__empty {
-  margin: 0;
-  padding: 1.5rem 0;
-  color: #89939b;
-  font-size: 0.75rem;
-  text-align: center;
-}
+.dispatch-detail { padding:1rem; border:1px solid var(--color-border); border-radius:var(--radius-md); background:var(--color-bg); }
+.dispatch-detail header { display:flex; align-items:center; gap:.75rem; padding-bottom:.75rem; border-bottom:1px solid var(--color-border); }
+.dispatch-detail header h2 { margin:0; color:var(--color-text-strong); font-size:1rem; font-weight:600; }
+.dispatch-detail header code { margin-left:auto; color:var(--color-text-secondary); font-family:var(--font-data); font-size:.75rem; }
+.dispatch-detail__grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:.75rem 1rem; margin:1rem 0; }
+.dispatch-detail__grid .span-2 { grid-column:span 2; }
+.dispatch-detail__grid dt { color:var(--color-text-secondary); font-size:.75rem; }
+.dispatch-detail__grid dd { margin:.125rem 0 0; color:var(--color-text-primary); font-size:.875rem; line-height:1.55; font-variant-numeric:tabular-nums; overflow-wrap:anywhere; }
+.dispatch-detail__grid .keywords { display:flex; flex-wrap:wrap; gap:.25rem; }
+.tag { display:inline-block; padding:0 .4rem; border:1px solid var(--color-status-neutral-border); border-radius:var(--radius-xs); background:var(--color-status-neutral-bg); color:var(--color-status-neutral-fg); font-size:.75rem; line-height:1.25rem; }
+.dispatch-detail__note { margin:0; padding-top:.75rem; border-top:1px solid var(--color-border); color:var(--color-text-secondary); font-size:.75rem; line-height:1.5; }
+.dispatch-detail__empty { margin:0; padding:1.5rem 0; color:var(--color-text-secondary); font-size:.875rem; text-align:center; }
 </style>

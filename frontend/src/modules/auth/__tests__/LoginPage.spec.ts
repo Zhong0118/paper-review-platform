@@ -27,6 +27,8 @@ describe('LoginPage', () => {
 
     expect(demo.get('[aria-label="演示角色入口"]').exists()).toBe(true)
     expect(production.find('[aria-label="演示角色入口"]').exists()).toBe(false)
+    expect(production.find('[role="tablist"]').exists()).toBe(false)
+    expect(production.find('input[autocomplete="username"]').exists()).toBe(true)
   })
 
   it('starts an expert demo session and enters the expert task page', async () => {
@@ -59,7 +61,7 @@ describe('LoginPage', () => {
       routes: [{ path: '/', component: { template: '<div />' } }],
     })
     const wrapper = mount(LoginPage, {
-      props: { demoMode: false },
+      props: { demoMode: true },
       global: { plugins: [createPinia(), router] },
     })
 
@@ -84,7 +86,7 @@ describe('LoginPage', () => {
       routes: [{ path: '/', component: { template: '<div />' } }],
     })
     const wrapper = mount(LoginPage, {
-      props: { demoMode: false },
+      props: { demoMode: true },
       global: { plugins: [createPinia(), router] },
     })
 

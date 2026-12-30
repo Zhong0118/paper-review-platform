@@ -16,6 +16,10 @@ class OrganizationInput(StrictModel):
     name: str = Field(min_length=1, max_length=128)
 
 
+class CreateCollegeInput(OrganizationInput):
+    model_config = ConfigDict(str_strip_whitespace=True)
+
+
 class CreateTenantInput(StrictModel):
     institution_code: str | None = Field(default=None, pattern=r"^[0-9]{10}$")
     code: str = Field(min_length=2, max_length=32, pattern=r"^[a-z0-9-]+$")

@@ -1,11 +1,17 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, ref } from 'vue'
-import { useRoute, useRouter } from 'vue-router'
+import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
+import { onBeforeRouteLeave, onBeforeRouteUpdate, useRoute, useRouter } from 'vue-router'
+import { ArrowLeft } from '@element-plus/icons-vue'
 import BlindRail from '@/components/app/BlindRail.vue'
 import PageHeader from '@/components/app/PageHeader.vue'
 import StatusTag from '@/components/app/StatusTag.vue'
 import { useScenarioService } from '@/demo/serviceProvider'
-import type { ReviewScoreInput } from '@/demo/types'
+import { getReviewDraft, getReviewResult, getReviewRules, saveReviewDraft, submitFinalReview, type ReviewRule, type SavedReviewDraft } from '@/api/review'
+import { getMaterials, listExpertTasks } from '@/api/expertTasks'
+import { apiErrorCode, apiStatus, isAccessDenied } from '@/api/errors'
+import { useReadingAccess } from '@/composables/useReadingAccess'
+import { toExpertTask, type ExpertTaskItem } from '../task'
+import { hasAllScores, type ReviewScoreDraft, type ReviewScoreInput } from '../scoring'
 import PortalLayout from '@/layouts/PortalLayout.vue'
 import { portalMenus } from '@/router/menus'
 import { useAuthStore } from '@/stores/auth'
@@ -13,27 +19,34 @@ import RealAnonymousDocumentPane from '../components/RealAnonymousDocumentPane.v
 import AnonymousDocumentPane from '../components/AnonymousDocumentPane.vue'
 import ReviewFormPane from '../components/ReviewFormPane.vue'
 import type { CheckAck } from '@/api/reviewChecks'
-import { useReviewSession } from '../composables/useReviewSession'
 import RealCorrectionPanel from '@/modules/result/components/RealCorrectionPanel.vue'
 import WorkspaceSplitter from '../components/WorkspaceSplitter.vue'
-import ExpertDemoScenarioController from '@/modules/expert-management/components/ExpertDemoScenarioController.vue'
 
 const router = useRouter()
 const route = useRoute()
+const auth = useAuthStore()
 const demoEnabled = import.meta.env.VITE_DEMO_MODE === 'true'
+const ExpertDemoScenarioController = demoEnabled
+  ? defineAsyncComponent(() => import('@/modules/expert-management/components/ExpertDemoScenarioController.vue'))
+  : null
 const service = demoEnabled ? useScenarioService() : null
 const demoDialogOpen = ref(false)
 
-// 更正对话框（demo）：换任务时由会话复位
-const correctionOpen = ref(false)
-
-// U2-2：装载、保存队列、冲突与最终提交搬到 useReviewSession（原样搬家，旧 spec 不改）
-const session = useReviewSession({ service, onReset: () => { correctionOpen.value = false } })
-const {
-  task, locked, saving, notice, loadError, draft, rule, autosaveVisible,
-  conflict, compared, formKey, submitPending, submitError, pendingInput, pendingAck,
-  loadRealTask, reloadCurrentTask, edited, flushDraft, compareDraft, resolveConflict, confirmSubmit,
-} = session
+const reviewForm = ref<InstanceType<typeof ReviewFormPane>>()
+const task = ref<ExpertTaskItem | null>(null)
+const locked = ref(true)
+const saving = ref(false)
+const saveUnconfirmed = ref(false)
+const notice = ref('')
+const loadError = ref('')
+const retryableLoad = ref(false)
+const finalAcknowledged = ref(false)
+/** 已保存草稿（刷新后由服务读回并回填表单；服务投影在 expert 视角下可见）。 */
+const draft = ref<ReviewScoreDraft | null>(null)
+const rule = ref<ReviewRule | null>(null)
+/** 自动保存指示（演示：保存动作成功后显示，2.4s 后淡出）。 */
+const autosaveVisible = ref(false)
+let autosaveHideTimer: ReturnType<typeof setTimeout> | null = null
 
 const overdue = computed(() => task.value?.overdue === true)
 const submitted = computed(() => task.value?.status === 'SUBMITTED')
@@ -61,7 +74,116 @@ async function loadDemo() {
   }
 }
 
+// Never store expert comments in browser storage. The queue belongs to this loaded identity/task.
+let revision = 0
+let attempt: ReviewScoreDraft | null = null
+let flight: Promise<boolean> | null = null
+const latest = shallowRef<ReviewScoreDraft | null>(null)
+const conflict = ref(false)
+const compared = shallowRef<SavedReviewDraft | null>(null)
+const formKey = ref(0)
+let submitKey: { signature: string; key: string } | null = null
+let finalRequest: { receipt: Promise<unknown>; session: number } | null = null
+
+function unpackDraft(saved: SavedReviewDraft) {
+  if (!Number.isSafeInteger(saved.revision) || saved.revision < 0)
+    throw new Error('服务器未返回有效的草稿版本，请重新加载')
+  const { revision: version, ...fields } = saved
+  revision = version
+  return version ? fields as ReviewScoreDraft : null
+}
+
+let loadGeneration = 0
+let reviewFileId = ''
+const taskMessage = ref<HTMLElement>()
+function clearRealTask() {
+  loadGeneration++
+  reviewFileId = ''
+  flight = null
+  attempt = null
+  latest.value = null
+  conflict.value = false
+  compared.value = null
+  submitKey = null
+  finalRequest = null
+  revision = 0
+  task.value = null
+  draft.value = null
+  rule.value = null
+  locked.value = true
+  loadError.value = ''
+  notice.value = ''
+  retryableLoad.value = false
+  autosaveVisible.value = false
+  if (autosaveHideTimer !== null) clearTimeout(autosaveHideTimer)
+  autosaveHideTimer = null
+  saving.value = false
+  saveUnconfirmed.value = false
+  pendingInput.value = null
+  pendingAck.value = undefined
+  submitDialogOpener.value = null
+  submitError.value = ''
+  submitPending.value = false
+  correctionOpen.value = false
+  showOriginal.value = false
+}
+
+async function loadRealTask() {
+  clearRealTask()
+  const generation = loadGeneration
+  const id = route.query.task_id
+  if (typeof id !== 'string' || !id) {
+    loadError.value = '请从任务列表选择要评阅的任务。'
+    return
+  }
+  try {
+    const rows = await listExpertTasks()
+    if (generation !== loadGeneration) return
+    const current = rows.find(row => row.id === id)
+    if (finalAcknowledged.value && current?.status === 'IN_REVIEW') {
+      retryableLoad.value = true
+      loadError.value = '任务状态尚未更新，请稍后重新加载。'
+      return
+    }
+    if (!current || !['IN_REVIEW', 'SUBMITTED'].includes(current.status)) {
+      loadError.value = '任务不存在或当前不可评阅。'
+      return
+    }
+    const [loadedRule, saved] = await Promise.all([
+      getReviewRules(id),
+      current.status === 'SUBMITTED' ? getReviewResult(id) : getReviewDraft(id),
+    ])
+    if (generation !== loadGeneration) return
+    rule.value = loadedRule
+    draft.value = current.status === 'SUBMITTED' ? saved as ReviewScoreInput : unpackDraft(saved as SavedReviewDraft)
+    task.value = toExpertTask(current)
+    locked.value = current.status !== 'IN_REVIEW'
+  } catch (err) {
+    if (generation === loadGeneration && !closeIfDenied(err)) {
+      retryableLoad.value = true
+      loadError.value = err instanceof Error ? err.message : '任务加载失败。'
+    }
+  }
+}
+
 onMounted(() => { if (demoEnabled) void loadDemo() })
+// Register after dialog state is initialized (below).
+onBeforeUnmount(() => {
+  loadGeneration++
+  if (autosaveHideTimer !== null) {
+    clearTimeout(autosaveHideTimer)
+    autosaveHideTimer = null
+  }
+})
+
+/** 从服务端投影重新载入当前任务（提交后刷新状态，页面反映最新流转）。 */
+async function reloadCurrentTask() {
+  if (!service) { await loadRealTask(); return }
+  const tasks = await service.listExpertTasks({ own: true })
+  const current = tasks.find((item) => item.id === task.value?.id) ?? tasks[0] ?? null
+  task.value = current
+  locked.value = current?.status === 'SUBMITTED'
+}
 
 /** 演示场景装载后整页重读服务投影：任务、草稿与提交锁定全部刷新。 */
 async function reloadWorkspaceProjection() {
@@ -69,13 +191,187 @@ async function reloadWorkspaceProjection() {
   draft.value = service && task.value?.status === 'IN_REVIEW' ? (await service.getSnapshot()).review?.scoreInput ?? null : null
 }
 
-function onManualSave(input: ReviewScoreInput) {
-  session.onManualSave(input, formLocked.value)
+function showSaved() {
+  notice.value = '草稿已保存。'
+  autosaveVisible.value = true
+  if (autosaveHideTimer !== null) clearTimeout(autosaveHideTimer)
+  autosaveHideTimer = setTimeout(() => { autosaveVisible.value = false }, 2400)
 }
 
+function edited(input: ReviewScoreDraft) {
+  pendingInput.value = null
+  pendingAck.value = undefined
+  latest.value = input
+  saveUnconfirmed.value = false
+  autosaveVisible.value = false
+  if (!conflict.value) notice.value = '有未保存的修改'
+}
+
+async function closeUnavailableTask() {
+  const unsaved = !!latest.value
+  const id = task.value?.id
+  const pending = finalRequest
+  clearRealTask()
+  void nextTick(() => taskMessage.value?.focus())
+  if (!pending || !id || pending.session !== auth.sessionVersion) {
+    loadError.value = '任务状态或权限已变更，无法继续评阅。' + (unsaved ? '未确认的修改可能未保存。' : '')
+    return
+  }
+
+  // 提交生效也会收回阅读权限。先释放旧稿，回执落定后仅查询任务状态。
+  const generation = loadGeneration
+  const current = () => generation === loadGeneration && pending.session === auth.sessionVersion
+  notice.value = '论文读取权限已结束，正在核对提交状态。'
+  const acknowledged = await pending.receipt.then(() => true, () => false)
+  if (!current()) return
+  try {
+    const rows = await listExpertTasks()
+    if (!current()) return
+    if (rows.some(row => row.id === id && row.status === 'SUBMITTED')) {
+      notice.value = '评阅意见已提交，论文读取权限已结束。'
+    } else loadError.value = '论文读取权限已结束，请返回任务列表核对提交结果。'
+  } catch {
+    if (!current()) return
+    if (acknowledged) notice.value = '评阅意见已提交，暂时无法刷新任务状态。'
+    else loadError.value = '暂时无法读取任务状态，请返回任务列表核对提交结果。'
+  }
+}
+
+function closeIfDenied(err: unknown) {
+  if (demoEnabled) return false
+  if (apiErrorCode(err) !== 'STATE_TRANSITION_DENIED' && !isAccessDenied(err)) return false
+  closeUnavailableTask()
+  return true
+}
+
+function handleDraftError(err: unknown, submittedInput?: ReviewScoreInput) {
+  if (closeIfDenied(err)) return true
+  if (apiErrorCode(err) !== 'VERSION_CONFLICT') return false
+  if (submittedInput) {
+    latest.value = submittedInput
+    pendingInput.value = null
+  }
+  conflict.value = true
+  compared.value = null
+  notice.value = '另一窗口已更新草稿，当前输入已保留。请核对服务器版本后再保存。'
+  return true
+}
+
+function flushDraft(): Promise<boolean> {
+  if (conflict.value) return Promise.resolve(false)
+  if (flight) return flight
+  const id = task.value?.id
+  if (!id || !latest.value) return Promise.resolve(true)
+  const generation = loadGeneration
+  saving.value = true
+  saveUnconfirmed.value = false
+  notice.value = '正在保存草稿'
+  flight = (async () => {
+    try {
+      while (latest.value && generation === loadGeneration) {
+        // A timeout may hide a committed write. Replay that exact snapshot before newer edits.
+        const input: ReviewScoreDraft = attempt ?? latest.value
+        attempt = input
+        if (service) {
+          if (!hasAllScores(input)) {
+            attempt = null
+            notice.value = '演示模式需填完评分后才能保存'
+            return false
+          }
+          await service.saveReviewDraft(input)
+        } else {
+          const receipt = await saveReviewDraft(id, input, revision)
+          if (generation !== loadGeneration) return false
+          if (receipt?.revision !== revision + 1) throw new Error('未收到有效的草稿保存回执')
+          revision = receipt.revision
+        }
+        if (generation !== loadGeneration) return false
+        attempt = null
+        if (latest.value === input) latest.value = null
+      }
+      if (generation !== loadGeneration) return false
+      showSaved()
+      return true
+    } catch (err) {
+      if (generation === loadGeneration && !handleDraftError(err)) {
+        const status = apiStatus(err)
+        // A definite validation rejection did not commit. Retry the corrected form, not invalid input.
+        if (status === 422) attempt = null
+        saveUnconfirmed.value = status !== 422
+        notice.value = saveUnconfirmed.value ? '保存未确认，输入已保留' : '草稿校验未通过，请修改后重试保存。'
+      }
+      return false
+    }
+  })().finally(() => {
+    if (generation === loadGeneration) { saving.value = false; flight = null }
+  })
+  return flight
+}
+
+function onManualSave(input: ReviewScoreDraft) {
+  if (formLocked.value) return
+  if (!latest.value) latest.value = input
+  void flushDraft()
+}
+
+async function compareDraft() {
+  if (!task.value || !conflict.value) return
+  const generation = loadGeneration
+  try {
+    const saved = await getReviewDraft(task.value.id)
+    if (generation === loadGeneration) compared.value = saved
+  } catch (err) {
+    if (generation === loadGeneration && !closeIfDenied(err)) notice.value = '未能读取服务器草稿，请重试核对。'
+  }
+}
+
+function resolveConflict(keepLocal: boolean) {
+  if (!compared.value || !conflict.value) return
+  const remote = unpackDraft(compared.value)
+  attempt = null
+  compared.value = null
+  conflict.value = false
+  if (keepLocal) void flushDraft()
+  else {
+    latest.value = null
+    draft.value = remote
+    formKey.value++
+    notice.value = '已采用服务器草稿'
+  }
+}
+
+const correctionPanel = ref<InstanceType<typeof RealCorrectionPanel>>()
+const showOriginal = ref(false)
+function beforeUnload(event: BeforeUnloadEvent) {
+  if (latest.value || submitPending.value || correctionPanel.value?.dirty || correctionPanel.value?.pending) { event.preventDefault(); event.returnValue = '' }
+}
+onMounted(() => window.addEventListener('beforeunload', beforeUnload))
+onBeforeUnmount(() => window.removeEventListener('beforeunload', beforeUnload))
+async function guardLeave(signingOut = false) {
+  if (submitPending.value) return false
+  if (correctionPanel.value && !correctionPanel.value.canLeave()) return false
+  if (await flushDraft()) return true
+  return signingOut && window.confirm('草稿尚未保存。确定放弃本页未保存的修改并退出登录吗？')
+}
+onBeforeRouteLeave(to => guardLeave(to.path === '/login'))
+onBeforeRouteUpdate((to, from) => to.query.task_id === from.query.task_id || guardLeave())
+
 // 最终提交：二次确认对话框（防重复：提交中与提交后均无再次入口）。
+const submitPending = ref(false)
+const { paused, concealed, retry } = useReadingAccess(
+  () => !demoEnabled && task.value?.status === 'IN_REVIEW' ? task.value : null,
+  async ({ id }, signal, reason) => {
+    const materials = await getMaterials(id, signal, reason)
+    return materials.task_id === id && materials.files.some(file =>
+      file.purpose === 'anonymous' && (!reviewFileId || file.file_id === reviewFileId))
+  },
+  closeUnavailableTask,
+)
 const submitDialog = ref<HTMLElement | null>(null)
 const submitDialogOpener = ref<HTMLElement | null>(null)
+const submitError = ref('')
+const pendingInput = ref<ReviewScoreInput | null>(null)
+const pendingAck = ref<CheckAck | undefined>()
 
 async function requestSubmit(input: ReviewScoreInput, ack?: CheckAck) {
   if (locked.value || submitPending.value) return
@@ -87,7 +383,7 @@ async function requestSubmit(input: ReviewScoreInput, ack?: CheckAck) {
   }
   await nextTick()
   submitDialog.value
-    ?.querySelector<HTMLElement>('[data-action="confirm-submit-review"]')
+    ?.querySelector<HTMLElement>('[data-action="cancel-submit-review"]')
     ?.focus()
 }
 
@@ -95,8 +391,9 @@ function cancelSubmit() {
   if (submitPending.value) return
   pendingInput.value = null
   submitError.value = ''
-  void nextTick().then(() => submitDialogOpener.value?.focus())
+  const opener = submitDialogOpener.value
   submitDialogOpener.value = null
+  void nextTick(() => opener?.focus())
 }
 
 function handleSubmitKeydown(event: KeyboardEvent) {
@@ -122,12 +419,63 @@ function handleSubmitKeydown(event: KeyboardEvent) {
   focusable[nextIndex]?.focus()
 }
 
+async function confirmSubmit() {
+  const input = pendingInput.value
+  const id = task.value?.id
+  const generation = loadGeneration
+  if (!input || !id || locked.value || submitPending.value) return
+  submitPending.value = true
+  submitError.value = ''
+  try {
+    if (!await flushDraft() || generation !== loadGeneration) {
+      if (generation === loadGeneration) {
+        submitPending.value = false
+        pendingInput.value = null
+      }
+      return
+    }
+    if (service) await service.submitFinalReview(input)
+    else {
+      const signature = JSON.stringify([input, pendingAck.value, revision])
+      if (submitKey?.signature !== signature) submitKey = { signature, key: crypto.randomUUID() }
+      const receipt = submitFinalReview(id, input, pendingAck.value, revision, submitKey.key)
+      finalRequest = { receipt, session: auth.sessionVersion }
+      try {
+        await receipt
+        if (generation === loadGeneration) finalAcknowledged.value = true
+      }
+      finally { if (generation === loadGeneration) finalRequest = null }
+    }
+    if (generation !== loadGeneration) return
+    const refreshGeneration = loadGeneration + (demoEnabled ? 0 : 1)
+    await reloadCurrentTask()
+    if (loadGeneration !== refreshGeneration || task.value?.id !== id) return
+    pendingInput.value = null
+    submitPending.value = false
+    if (demoEnabled) notice.value = '最终意见已提交并锁定。'
+  } catch (err) {
+    if (generation === loadGeneration) {
+      submitPending.value = false
+      if (apiErrorCode(err) === 'CHECK_ACK_REQUIRED') {
+        pendingInput.value = null
+        pendingAck.value = undefined
+        submitDialogOpener.value = null
+        await nextTick()
+        if (generation === loadGeneration) reviewForm.value?.requireRecheck()
+        return
+      }
+      if (!handleDraftError(err, input)) submitError.value = err instanceof Error ? err.message : '最终提交失败，请稍后重试。'
+    }
+  }
+}
+
 // 暂存退出：评阅中任务返回任务列表（草稿已自动保存，退出不丢失）。
 function exitToTasks() {
   void router.push('/expert/tasks')
 }
 
 // 申请更正：提交后只读视图的入口；原因必填。
+const correctionOpen = ref(false)
 const correctionReason = ref('')
 const correctionPending = ref(false)
 const correctionError = ref('')
@@ -151,8 +499,9 @@ function cancelCorrection() {
   if (correctionPending.value) return
   correctionOpen.value = false
   correctionError.value = ''
-  void nextTick().then(() => correctionDialogOpener.value?.focus())
+  const opener = correctionDialogOpener.value
   correctionDialogOpener.value = null
+  void nextTick(() => opener?.focus())
 }
 
 function handleCorrectionKeydown(event: KeyboardEvent) {
@@ -198,11 +547,15 @@ async function confirmCorrection() {
     correctionPending.value = false
   }
 }
+watch([() => route.query.task_id, () => auth.user?.id, () => auth.user?.tenantId, () => auth.user?.role, () => auth.sessionVersion], () => {
+  finalAcknowledged.value = false
+  if (!demoEnabled) void loadRealTask()
+}, { immediate: true, flush: 'sync' })
 </script>
 
 <template>
   <PortalLayout
-    :menu-items="portalMenus('expert', demoEnabled)"
+    :menu-items="demoEnabled ? portalMenus('expert', true) : []"
     active-path="/expert/review"
     context-label="专家端 · 双盲评阅"
     :user-name="useAuthStore().user?.displayName ?? '周明远教授'"
@@ -210,11 +563,12 @@ async function confirmCorrection() {
   >
     <div class="workspace-page">
       <ExpertDemoScenarioController
+        v-if="ExpertDemoScenarioController"
         :enabled="demoEnabled"
         @changed="reloadWorkspaceProjection"
         @reset-dialog-change="demoDialogOpen = $event"
       />
-      <PageHeader
+      <PageHeader v-if="demoEnabled"
         eyebrow="PAGE-010 · REVIEW WORKSPACE"
         title="在线评阅"
         description="左侧阅读匿名论文，右侧填写六维评分与评语；逾期任务仍可保存与提交，提交后整页只读。"
@@ -223,25 +577,33 @@ async function confirmCorrection() {
           <StatusTag v-if="task" :status="task.status" :overdue="overdue" />
         </template>
       </PageHeader>
-      <p v-if="task" class="task-context">{{ task.anonymousId }} · {{ task.anonymousTitle }}</p>
-      <p v-if="!demoEnabled && task?.dueAt" data-review-deadline>评阅截止：{{ task.dueAt }}（北京时间）</p>
-      <p v-if="!demoEnabled && rule" data-review-rule>评审规则 {{ rule.version }} · {{ rule.dimensions.length }} 维 · {{ rule.dimensions.reduce((sum, item) => sum + item.max_score, 0) }} 分</p>
-      <BlindRail
+      <header v-else class="review-heading">
+        <RouterLink v-if="!loadError" to="/expert/tasks"><ArrowLeft aria-hidden="true" />返回我的任务</RouterLink>
+        <h1>{{ task?.anonymousTitle || '在线评阅' }}</h1>
+        <StatusTag v-if="task" :status="task.status" :overdue="overdue" />
+        <p v-if="task && rule" class="review-meta">
+          <span>匿名任务 <code>{{ task.anonymousId }}</code></span>
+          <span data-review-rule>评审规则 {{ rule.version }} · {{ rule.dimensions.length }} 维 · {{ rule.dimensions.reduce((sum, item) => sum + item.max_score, 0) }} 分</span>
+          <span v-if="task.dueAt" data-review-deadline>评阅截止 {{ task.dueAt }}（北京时间）</span>
+        </p>
+      </header>
+      <p v-if="demoEnabled && task" class="task-context">{{ task.anonymousId }} · {{ task.anonymousTitle }}</p>
+      <BlindRail v-if="demoEnabled"
         :audience="submitted ? '本人正式评阅意见' : '匿名版论文材料与本人评阅意见'"
         hidden-from="作者、导师身份、其他专家意见与论文原始版"
-        :stage="!task ? '未选择任务' : submitted ? '已提交 · 只读' : '评阅中'"
+        :stage="!demoEnabled ? undefined : !task ? '未选择任务' : submitted ? '已提交 · 只读' : '评阅中'"
       />
-      <p v-if="overdue" class="overdue-warning" data-overdue-warning role="alert">
+      <p v-if="overdue && !submitted" class="overdue-warning" data-overdue-warning role="alert">
         {{ demoEnabled ? '本任务已逾期，逾期标记不会因保存或提交自动取消；请尽快完成评阅并提交。' : '本任务已超过评阅截止时间，仍可保存草稿或提交正式意见。' }}
       </p>
-      <p v-if="notice" class="notice" role="status">{{ notice }}</p>
-      <Transition name="draft-version"><section v-if="conflict" class="draft-version" aria-label="核对草稿版本">
+      <p v-if="demoEnabled && notice" class="notice" role="status">{{ notice }}</p>
+      <Transition name="draft-version"><section v-if="conflict" id="review-conflict" tabindex="-1" class="draft-version" aria-label="核对草稿版本">
         <button type="button" data-action="compare-review-draft" @click="compareDraft">查看服务器草稿</button>
         <template v-if="compared">
           <p>服务器版本 {{ compared.revision }} · 请与下方当前输入逐项核对</p>
           <dl class="compared-draft">
             <template v-for="dimension in rule?.dimensions" :key="dimension.key">
-              <dt>{{ dimension.label }}</dt><dd>{{ compared[dimension.key] }}　{{ compared.evaluations?.[dimension.key] }}</dd>
+              <dt>{{ dimension.label }}</dt><dd>{{ compared[dimension.key] ?? '待填' }}　{{ compared.evaluations?.[dimension.key] }}</dd>
             </template>
             <dt>评审结论</dt><dd>{{ compared.recommendation }}</dd>
             <dt>总体评价</dt><dd>{{ compared.overallComment }}</dd>
@@ -253,47 +615,83 @@ async function confirmCorrection() {
           <button type="button" @click="resolveConflict(false)">放弃当前输入，采用服务器版本</button>
         </template>
       </section></Transition>
-      <p v-if="loadError" class="load-error" role="alert">{{ loadError }}
-        <button v-if="!demoEnabled && route.query.task_id" type="button" data-action="retry-review-rules" @click="loadRealTask">重新加载</button>
-        <RouterLink to="/expert/tasks">返回任务列表</RouterLink>
+      <p v-if="loadError || (!demoEnabled && !task)" ref="taskMessage" tabindex="-1"
+        :class="{ 'load-error': loadError }" :role="loadError ? 'alert' : 'status'">
+        <span v-if="finalAcknowledged">评阅意见已提交。{{ loadError || '正在读取正式结果…' }}</span>
+        <span v-else>{{ loadError || notice || '正在加载评阅任务…' }}</span>
+        <button v-if="retryableLoad" type="button" data-action="retry-review-rules" @click="loadRealTask">重新加载</button>
+        <RouterLink v-if="loadError" to="/expert/tasks">返回任务列表</RouterLink>
       </p>
-      <p v-if="autosaveVisible" class="autosave-indicator" data-autosave role="status">
+      <p v-if="demoEnabled && autosaveVisible" class="autosave-indicator" data-autosave role="status">
         {{ demoEnabled ? '已自动保存草稿（本地演示存储）' : '草稿已保存至服务器' }}
       </p>
 
-      <WorkspaceSplitter>
+      <button v-if="correctionPanel?.editing" type="button" data-show-original
+        :aria-expanded="showOriginal" @click="showOriginal = !showOriginal">
+        {{ showOriginal ? '收起原评阅意见' : '查看原评阅意见' }}
+      </button>
+      <WorkspaceSplitter v-if="(demoEnabled || task) && (!correctionPanel?.editing || showOriginal)"
+        :reading="!demoEnabled && task?.status === 'IN_REVIEW'" :submitted="!demoEnabled && submitted">
         <template #document>
           <AnonymousDocumentPane v-if="demoEnabled" :task="task" />
-          <RealAnonymousDocumentPane v-else-if="task?.status === 'IN_REVIEW'" :key="task.id" :task-id="task.id" />
-          <p v-else-if="submitted">评阅已提交，论文读取权限已结束；右侧为本人正式意见。</p>
+          <p v-else-if="paused" class="load-error" role="alert">
+            暂时无法确认阅读权限，已暂停显示论文
+            <button type="button" @click="retry">重新验证</button>
+          </p>
+          <RealAnonymousDocumentPane v-else-if="task?.status === 'IN_REVIEW'" :key="task.id" :task-id="task.id"
+            :style="{ visibility: concealed ? 'hidden' : undefined }"
+            @opened="reviewFileId = $event" @denied="closeUnavailableTask" />
+          <p v-else-if="submitted" class="notice final-status" role="status">
+            <span>正式意见已锁定，论文读取权限已结束</span>
+            <a href="#review-corrections">{{ correctionPanel?.editing ? '返回更正' : '更正申请与记录' }}</a>
+          </p>
         </template>
         <template #form>
-          <ReviewFormPane
+          <ReviewFormPane ref="reviewForm"
             v-if="task && (demoEnabled || rule)"
             :key="`${task.id}:${formKey}`"
             :check-target="demoEnabled ? undefined : { kind: 'task', id: task.id }"
+            :anonymous-id="demoEnabled ? undefined : task.anonymousId"
             @edited="edited"
+            @check-error="closeIfDenied"
             :dimensions="demoEnabled ? undefined : rule?.dimensions"
             :locked="formLocked"
+            :submitted="submitted"
             :saving="saving"
             :draft="draft"
             @save="onManualSave"
             @autosave="flushDraft"
             @submit="requestSubmit"
             @exit="exitToTasks"
-          />
+          >
+            <template v-if="!demoEnabled && !submitted" #status>
+              <div class="save-state" role="status">
+                <span class="jumps">
+                  <a href="#review-document">返回论文</a>
+                  <button type="button" @click="reviewForm?.jumpTo('scores')">评分</button>
+                  <button type="button" data-jump-comment @click="reviewForm?.jumpTo('comment')">评语</button>
+                </span>
+                <a v-if="conflict" class="conflict-link" href="#review-conflict">{{ notice }} 核对版本</a>
+                <span v-else-if="saveUnconfirmed" class="retry-save">
+                  {{ notice }}
+                  <button type="button" data-action="retry-draft" @click="flushDraft">重试保存</button>
+                </span>
+                <span v-else :class="{ saved: autosaveVisible }">{{ notice || (draft ? '已载入服务器草稿' : '输入后自动保存') }}</span>
+              </div>
+            </template>
+          </ReviewFormPane>
         </template>
       </WorkspaceSplitter>
 
-      <RealCorrectionPanel v-if="!demoEnabled && submitted && task" :key="task.id" mode="expert" :task-id="task.id" :dimensions="rule?.dimensions" />
+      <RealCorrectionPanel v-if="!demoEnabled && submitted && task" id="review-corrections" tabindex="-1"
+        ref="correctionPanel" :key="task.id" mode="expert" :task-id="task.id" :dimensions="rule?.dimensions"
+        @current-result="draft = $event" />
 
-      <section v-if="submitted && task" class="post-submit">
+      <section v-if="demoEnabled && submitted && task" class="post-submit">
         <h3>提交完成</h3>
-        <p v-if="demoEnabled">最终意见已提交并锁定，只能查看，不能再次编辑。如发现评分或评语有误，可申请更正；提交后原版本保留，更正需平台审批。</p>
-        <p v-else>以下为本人正式提交的评阅意见，只能查看，不能再次编辑。</p>
+        <p>最终意见已提交并锁定，只能查看，不能再次编辑。如发现评分或评语有误，可申请更正；提交后原版本保留，更正需平台审批。</p>
         <button
           type="button"
-          v-if="demoEnabled"
           data-action="open-correction-dialog"
           :disabled="task.correctionPending"
           @click="openCorrectionDialog"
@@ -315,8 +713,14 @@ async function confirmCorrection() {
           @keydown="handleSubmitKeydown"
         >
           <h2 id="submit-dialog-title">确认最终提交评阅意见？</h2>
+          <div v-if="!demoEnabled && rule && task" class="submit-summary">
+            <strong>{{ task.anonymousTitle }}</strong>
+            <span>总分 {{ rule.dimensions.reduce((sum, d) => sum + pendingInput![d.key], 0) }} 分</span>
+            <span>{{ pendingInput.recommendation?.trim() || '未填写评审建议' }}</span>
+          </div>
+          <p v-if="rule?.dimensions.some(d => pendingInput![d.key] === 0)" class="zero-notice">存在 0 分项，请确认没有遗漏评分</p>
           <p>
-            提交后评阅意见即时生效并整页锁定，不能再次编辑。请确认六维评分、总体评价与评审结论均已完整填写。
+            请核对六项评分和评语。提交后评阅意见立即生效，无法直接编辑。
           </p>
           <p v-if="submitError" class="action-dialog__error" role="alert">{{ submitError }}</p>
           <footer>
@@ -391,96 +795,178 @@ async function confirmCorrection() {
 </template>
 
 <style scoped>
-.draft-version { display: grid; gap: .6rem; justify-items: start; }
-.draft-version-enter-active, .draft-version-leave-active, .draft-version button { transition: opacity .18s, transform .18s; }
-.draft-version-enter-from, .draft-version-leave-to { opacity: 0; transform: translateY(-3px); }
-.draft-version button:hover { transform: scale(1.02); }
-.draft-version button:active { transform: scale(.98); }
-.compared-draft dd { white-space: pre-wrap; overflow-wrap: anywhere; }
-@media (prefers-reduced-motion: reduce) {
-  .draft-version-enter-active, .draft-version-leave-active, .draft-version button { transition: none; }
-}
-.workspace-page {
-  display: grid;
-  min-width: 0;
-  gap: 1rem;
-}
+.workspace-page { display: grid; min-width: 0; gap: .875rem; }
 
-.overdue-warning {
+/* 顶栏：返回、题名、状态，次行为匿名编号与期限 */
+.review-heading { display: flex; align-items: center; flex-wrap: wrap; gap: .25rem 1rem; }
+.review-heading h1 {
+  flex: 1 1 16rem;
+  min-width: 0;
   margin: 0;
-  padding: 0.7rem 0.85rem;
-  border: 1px solid #e6b3b3;
-  border-left: 4px solid #c0392b;
-  background: #fdf0ef;
-  color: #a3271c;
-  font-size: 0.75rem;
+  color: var(--color-text-strong);
+  font-family: var(--font-display);
+  font-size: 1.25rem;
+  font-weight: 600;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.review-heading a { display: inline-flex; align-items: center; gap: .25rem; min-height: 2rem; color: var(--color-primary); font-size: .875rem; }
+.review-heading a svg { width: 1rem; height: 1rem; }
+.review-heading a:hover { color: var(--color-primary-active); text-decoration: underline; text-underline-offset: .25em; }
+.review-meta {
+  display: flex;
+  flex-basis: 100%;
+  flex-wrap: wrap;
+  gap: .125rem 1.25rem;
+  margin: 0;
+  color: var(--color-text-secondary);
+  font-size: .8125rem;
+  font-variant-numeric: tabular-nums;
   line-height: 1.6;
 }
+.review-meta code { color: var(--color-text-strong); font-family: var(--font-data); font-weight: 600; }
 
-.notice {
-  margin: 0;
-  padding: 0.6rem 0.75rem;
-  background: #edf7ee;
-  color: #28642d;
-  font-size: 0.72rem;
+/* 评阅栏的跳转与保存状态 */
+.save-state {
+  display: flex;
+  flex: 1 1 100%;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: .125rem 1rem;
+  min-width: 0;
+  color: var(--color-text-secondary);
+  font-size: .8125rem;
 }
-
-.autosave-indicator {
-  margin: 0;
-  padding: 0.5rem 0.75rem;
-  color: #6a7782;
-  font-size: 0.68rem;
-  text-align: right;
+.jumps { display: flex; gap: .125rem; margin-left: -.5rem; }
+.jumps :is(a, button) {
+  display: inline-flex;
+  align-items: center;
+  min-height: 2rem;
+  padding: 0 .5rem;
+  border-radius: var(--radius-sm);
+  color: var(--color-primary);
+  font-weight: 400;
+  cursor: pointer;
+  transition: background-color var(--duration-fast), color var(--duration-fast);
 }
+.jumps :is(a, button):hover { background: var(--color-surface-selected); color: var(--color-primary-active); }
+.save-state .saved { color: var(--color-success); }
+.save-state .retry-save,
+.save-state .conflict-link { color: var(--color-warning); font-weight: 550; }
+.save-state .conflict-link { text-decoration: underline; text-underline-offset: .2em; }
+.retry-save button { min-height: 2rem; margin-left: .25rem; font-weight: 550; text-decoration: underline; text-underline-offset: .2em; cursor: pointer; }
 
-.load-error {
-  margin: 0;
-  padding: 0.6rem 0.75rem;
-  background: #fbeaea;
-  color: #b03232;
-  font-size: 0.72rem;
-}
-
-.post-submit {
+.draft-version {
   display: grid;
-  gap: 0.6rem;
+  gap: .625rem;
+  justify-items: start;
   padding: 1rem;
-  border: 1px solid #d8e0e6;
-  border-left: 4px solid #28642d;
-  background: #f4faf5;
+  border: 1px solid var(--color-status-warning-border);
+  border-radius: var(--radius-md);
+  background: var(--color-bg);
+  color: var(--color-text-body);
+  font-size: .875rem;
+  line-height: 1.6;
 }
-
-.post-submit h3 {
-  margin: 0;
-  color: #1f4d24;
-  font-family: var(--font-display);
-  font-size: 0.95rem;
-}
-
-.post-submit p {
-  margin: 0;
-  color: #4b5966;
-  font-size: 0.75rem;
-  line-height: 1.65;
-}
-
-.post-submit button {
-  justify-self: start;
-  padding: 0.5rem 0.875rem;
-  border: 1px solid #1b4f8a;
-  border-radius: 0.3rem;
-  background: #1b4f8a;
-  color: white;
-  font-weight: 650;
+.draft-version p { margin: 0; }
+.draft-version button {
+  min-height: var(--control-height);
+  padding: 0 .875rem;
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--color-bg);
+  color: var(--color-primary);
+  font-weight: 550;
   cursor: pointer;
 }
-
-.post-submit button:disabled {
-  border-color: #d8dee3;
-  background: #f2f4f6;
-  color: #a3adb6;
-  cursor: not-allowed;
+.draft-version button:hover { border-color: var(--color-border-hover); background: var(--color-primary-50); }
+.compared-draft {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: .375rem 1rem;
+  width: 100%;
+  margin: 0;
+  padding: .75rem .875rem;
+  border-radius: var(--radius-sm);
+  background: var(--color-paper);
 }
+.compared-draft dt { color: var(--color-text-secondary); }
+.compared-draft dd { margin: 0; color: var(--color-text-primary); white-space: pre-wrap; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+.draft-version-enter-active, .draft-version-leave-active { transition: opacity var(--duration-base) var(--ease-standard), transform var(--duration-base) var(--ease-standard); }
+.draft-version-enter-from, .draft-version-leave-to { opacity: 0; transform: translateY(-3px); }
+@media (prefers-reduced-motion: reduce) {
+  .draft-version-enter-active, .draft-version-leave-active { transition: none; }
+}
+
+.overdue-warning,
+.notice,
+.load-error {
+  margin: 0;
+  padding: .625rem .875rem;
+  border: 1px solid var(--color-status-success-border);
+  border-radius: var(--radius-sm);
+  background: var(--color-status-success-bg);
+  color: var(--color-status-success-fg);
+  font-size: .875rem;
+  line-height: 1.6;
+}
+.overdue-warning { border-color: var(--color-status-warning-border); background: var(--color-status-warning-bg); color: var(--color-status-warning-fg); }
+.load-error { border-color: var(--color-status-danger-border); background: var(--color-status-danger-bg); color: var(--color-status-danger-fg); }
+.load-error, .final-status { display: flex; flex-wrap: wrap; align-items: center; gap: .25rem 1rem; }
+.final-status { justify-content: space-between; }
+.load-error :is(button, a), .final-status a {
+  padding-block: .25rem;
+  color: var(--color-primary);
+  font-weight: 550;
+  text-decoration: underline;
+  text-underline-offset: .2em;
+  cursor: pointer;
+}
+.workspace-page > p[tabindex='-1']:not(.load-error) { margin: 0; color: var(--color-text-secondary); font-size: .875rem; }
+[data-show-original] { justify-self: start; min-height: 2rem; color: var(--color-primary); font-size: .875rem; font-weight: 550; cursor: pointer; }
+[data-show-original]:hover { text-decoration: underline; text-underline-offset: .25em; }
+
+/* 更正入口与上方只读意见同一层级，组件本身仍由学校端和平台共用 */
+#review-corrections { border-color: var(--color-border); border-radius: var(--radius-md); color: var(--color-text-body); font-size: .875rem; line-height: 1.6; }
+#review-corrections :deep(> h2) { color: var(--color-text-strong); font-size: 1rem; }
+#review-corrections :deep(.work-empty) { padding: 0; text-align: left; }
+#review-corrections :deep([data-action='request-real-correction']) {
+  min-height: var(--control-height);
+  padding: 0 .875rem;
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--color-bg);
+  font-weight: 550;
+}
+#review-corrections :deep([data-action='request-real-correction']:enabled:hover) { border-color: var(--color-border-hover); background: var(--color-primary-50); }
+
+/* 仅演示模式 */
+.task-context, .autosave-indicator { margin: 0; color: var(--color-text-secondary); font-size: .8125rem; }
+.autosave-indicator { text-align: right; }
+.post-submit {
+  display: grid;
+  gap: .5rem;
+  padding: 1rem;
+  border: 1px solid var(--color-status-success-border);
+  border-radius: var(--radius-md);
+  background: var(--color-bg);
+}
+.post-submit h3 { margin: 0; color: var(--color-text-strong); font-size: 1rem; font-weight: 600; }
+.post-submit p { margin: 0; color: var(--color-text-body); font-size: .875rem; line-height: 1.65; }
+.post-submit button {
+  justify-self: start;
+  min-height: var(--control-height);
+  padding: 0 .875rem;
+  border: 1px solid var(--color-primary);
+  border-radius: var(--radius-sm);
+  background: var(--color-primary);
+  color: var(--color-text-inverse);
+  font-size: .875rem;
+  font-weight: 550;
+  cursor: pointer;
+}
+.post-submit button:disabled { border-color: var(--color-border); background: var(--color-fill); color: var(--color-text-disabled); cursor: not-allowed; }
 
 .dialog-backdrop {
   position: fixed;
@@ -489,88 +975,117 @@ async function confirmCorrection() {
   display: grid;
   place-items: center;
   padding: 1rem;
-  background: color-mix(in srgb, #0d2b47 50%, transparent);
+  background: var(--color-overlay);
 }
-
 .action-dialog {
   display: grid;
   width: min(30rem, 100%);
-  gap: 1rem;
-  padding: 1.25rem;
-  border-radius: 0.5rem;
-  background: #fff;
-  box-shadow: 0 0.5rem 2rem rgb(13 43 71 / 35%);
+  min-width: 0;
+  max-height: calc(100dvh - 2rem);
+  overflow: auto;
+  overflow-wrap: anywhere;
+  gap: .875rem;
+  padding: 1.25rem 1.5rem;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-bg);
+  box-shadow: var(--shadow-lg);
 }
-
-.action-dialog h2,
-.action-dialog p {
-  margin: 0;
-}
-
+.action-dialog :is(h2, p) { margin: 0; }
 .action-dialog h2 {
-  color: #1f2d3a;
-  font-family: var(--font-display);
+  color: var(--color-text-strong);
   font-size: 1.125rem;
+  font-weight: 600;
+  line-height: 1.5;
 }
-
 .action-dialog p {
-  color: #4b5966;
-  font-size: 0.78rem;
+  color: var(--color-text-body);
+  font-size: .875rem;
   line-height: 1.65;
 }
-
-.action-dialog__error {
-  color: #b03232 !important;
+.action-dialog .action-dialog__error {
+  padding: .5rem .75rem;
+  border: 1px solid var(--color-status-danger-border);
+  border-radius: var(--radius-sm);
+  background: var(--color-status-danger-bg);
+  color: var(--color-status-danger-fg);
 }
-
-.reason-field {
-  display: grid;
-  gap: 0.35rem;
-}
-
-.reason-field span {
-  color: #4b5965;
-  font-size: 0.72rem;
-  font-weight: 650;
-}
-
-.reason-field textarea {
-  width: 100%;
-  padding: 0.65rem;
-  border: 1px solid #cbd4dc;
-  border-radius: 0.3rem;
-  background: #fbfcfe;
-  resize: vertical;
-  line-height: 1.6;
-}
-
 .action-dialog footer {
   display: flex;
-  gap: 0.5rem;
+  flex-wrap: wrap;
+  gap: .5rem;
   justify-content: flex-end;
+  margin-top: .25rem;
 }
-
 .action-dialog button {
-  padding: 0.5rem 0.875rem;
-  border: 1px solid var(--color-border);
-  border-radius: 0.3rem;
-  background: #fff;
-  color: #3a4a58;
-  font-weight: 650;
+  min-height: var(--control-height);
+  padding: 0 .875rem;
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--color-bg);
+  color: var(--color-text-body);
+  font-size: .875rem;
+  font-weight: 550;
   cursor: pointer;
+  transition: border-color var(--duration-fast), background-color var(--duration-fast);
 }
+.action-dialog button:enabled:hover { border-color: var(--color-border-hover); }
 
-.action-dialog button[data-action='confirm-submit-review'],
-.action-dialog button[data-action='confirm-correction'] {
-  border-color: #1b4f8a;
-  background: #1b4f8a;
-  color: #fff;
+.submit-summary {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: baseline;
+  gap: .375rem 1.25rem;
+  padding: .75rem .875rem;
+  border-radius: var(--radius-sm);
+  background: var(--color-fill);
+  color: var(--color-text-primary);
+  font-size: .875rem;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.5;
+}
+.submit-summary strong { grid-column: 1 / -1; color: var(--color-text-strong); font-size: .9375rem; font-weight: 600; }
+.submit-summary span { font-weight: 550; }
+.submit-summary span:first-of-type { color: var(--color-primary); font-size: 1rem; }
+.action-dialog .zero-notice { color: var(--color-warning); font-weight: 550; }
+.reason-field { display: grid; gap: .375rem; }
+.reason-field span { color: var(--color-text-primary); font-size: .875rem; font-weight: 550; }
+.reason-field textarea {
+  width: 100%;
+  padding: .625rem;
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--color-paper);
+  font-size: .875rem;
+  line-height: 1.7;
+  resize: vertical;
+}
+.reason-field textarea:focus-visible { border-color: var(--color-focus); outline-offset: 0; }
+.action-dialog button:is([data-action='confirm-submit-review'], [data-action='confirm-correction']) {
+  border-color: var(--color-primary);
+  background: var(--color-primary);
+  color: var(--color-text-inverse);
+}
+.action-dialog button:is([data-action='confirm-submit-review'], [data-action='confirm-correction']):enabled:hover {
+  border-color: var(--color-primary-hover);
+  background: var(--color-primary-hover);
 }
 
 .action-dialog button:disabled {
-  border-color: #d8dee3;
-  background: #f2f4f6;
-  color: #a3adb6;
+  border-color: var(--color-border);
+  background: var(--color-fill);
+  color: var(--color-text-disabled);
   cursor: not-allowed;
+}
+@media (max-width: 640px) {
+  .action-dialog { padding: 1rem; }
+  .action-dialog footer button { flex: 1 1 auto; min-height: var(--control-height-touch); }
+  /* 返回与状态占一行，题名另起一行 */
+  .review-heading { gap: .125rem .75rem; }
+  .review-heading h1 { order: 1; flex-basis: 100%; font-size: 1.125rem; }
+  .review-heading .review-meta { order: 2; }
+  .review-heading a { min-height: 2.5rem; margin-right: auto; }
+  .jumps :is(a, button), .retry-save button { min-height: 2.5rem; }
+  .draft-version button { width: 100%; min-height: var(--control-height-touch); }
 }
 </style>

@@ -9,7 +9,6 @@ from app.core.response import ok
 from app.db.session import get_session
 from app.modules.audit import service as audit_service
 from app.modules.auth.deps import CurrentUser, require_roles
-from app.modules.tenant import service as tenant_service
 from app.modules.user import service
 from app.modules.user.schema import CreateSchoolMemberInput, ResetPasswordInput, UpdateMemberInput
 from app.shared.enums import RoleCode
@@ -35,17 +34,22 @@ async def create_member(
     session: AsyncSession = Depends(get_session),
     idempotency_key: str = Header(alias="Idempotency-Key"),
 ):
-    payload = body.model_dump(mode="json")
+    # An omitted college must keep the digest of pre-college creation requests.
+    payload = body.model_dump(mode="json", exclude_none=True)
     cached = await audit_service.replay(session, current, idempotency_key, "school.create-member", payload)
     if cached is not None:
         return ok(cached, request_id=getattr(request.state, "request_id", None))
-    organization = await tenant_service.root_organization(session, current.tenant_id)
+    organization_id = await service.member_organization_id(
+        session, current.tenant_id, body.membership_type, body.organization_id,
+    )
     created = await service.create_tenant_user(
-        session, current, current.tenant_id, organization.id, body,
+        session, current, current.tenant_id, organization_id, body,
         role_code="student" if body.membership_type == "STUDENT" else "supervisor",
         membership_type=body.membership_type,
     )
-    await audit_service.record(session, user=current, action="create_member", object_type="user", object_id=str(created.user.id))
+    await audit_service.record(session, user=current, action="create_member", object_type="user",
+                               object_id=str(created.user.id), request_id=getattr(request.state, "request_id", None),
+                               detail={"organization_id": str(organization_id)})
     data = service.serialize_member((created.membership, created.user))
     await audit_service.remember(session, current, idempotency_key, "school.create-member", payload, data)
     await session.commit()
@@ -59,7 +63,8 @@ async def update_member(
     session: AsyncSession = Depends(get_session),
 ):
     await service.school_member(session, current.tenant_id, membership_id)
-    changed = await service.update_member(session, current, current.tenant_id, membership_id, body)
+    changed = await service.update_member(session, current, current.tenant_id, membership_id, body,
+                                          request_id=getattr(request.state, "request_id", None))
     data = service.serialize_member((changed.membership, changed.user))
     await session.commit()
     return ok(data, request_id=getattr(request.state, "request_id", None))

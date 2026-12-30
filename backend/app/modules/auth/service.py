@@ -14,8 +14,8 @@ from app.core.security import (
     verify_password,
 )
 from app.modules.auth.models import AuthSession
-from app.modules.tenant.models import Organization, ReviewBatch, Tenant
-from app.modules.user.models import Role, StudentEligibility, TenantUserMembership, User, UserRoleAssignment
+from app.modules.tenant.models import Organization, Tenant
+from app.modules.user.models import Role, TenantUserMembership, User, UserRoleAssignment
 
 
 TENANT_ROLE_MEMBERSHIP_TYPES = {
@@ -36,6 +36,14 @@ class ActiveIdentity:
 
 def _invalid_identity() -> AppError:
     return AppError("AUTH_REQUIRED", 401, "未认证或会话失效")
+
+
+def is_assignment_active(user: User, assignment: UserRoleAssignment, now: datetime) -> bool:
+    return (
+        user.status == "ACTIVE"
+        and assignment.effective_from <= now
+        and (assignment.effective_until is None or now < assignment.effective_until)
+    )
 
 
 async def load_active_identity(
@@ -65,12 +73,7 @@ async def load_active_identity(
     if row is None:
         raise _invalid_identity()
     user, role, assignment = row
-    now = datetime.now(timezone.utc)
-    if (
-        user.status != "ACTIVE"
-        or assignment.effective_from > now
-        or (assignment.effective_until is not None and assignment.effective_until <= now)
-    ):
+    if not is_assignment_active(user, assignment, datetime.now(timezone.utc)):
         raise _invalid_identity()
     if token_role is not None and (
         token_role != role.code or token_tenant_id != assignment.tenant_id
@@ -239,33 +242,47 @@ async def me_payload(session: AsyncSession, user_id: UUID, role: str, tenant_id:
 
 async def eligibility_payload(session: AsyncSession, user_id: UUID, tenant_id: UUID | None) -> dict:
     from app.modules.tenant import service as tenant_service
+    from app.modules.thesis.service import active_thesis_id
 
     if tenant_id is None:
         raise AppError("ACCESS_DENIED", 403, "无权执行该操作")
-    membership = (
+    identity = (
         await session.execute(
-            select(TenantUserMembership).where(
+            select(TenantUserMembership.external_id, TenantUserMembership.display_name, Tenant.name, Organization.name)
+            .select_from(TenantUserMembership)
+            .outerjoin(Tenant, Tenant.id == TenantUserMembership.tenant_id)
+            .outerjoin(
+                Organization,
+                (Organization.id == TenantUserMembership.organization_id)
+                & (Organization.tenant_id == TenantUserMembership.tenant_id),
+            )
+            .where(
                 TenantUserMembership.user_id == user_id,
                 TenantUserMembership.tenant_id == tenant_id,
                 TenantUserMembership.membership_type == "STUDENT",
+                TenantUserMembership.is_active.is_(True),
             )
         )
-    ).scalar_one_or_none()
-    if membership is None:
+    ).one_or_none()
+    if identity is None:
         raise AppError("ACCESS_DENIED", 403, "无权执行该操作")
-    elig, batch = await tenant_service.current_student_eligibility(session, user_id, tenant_id)
-    tenant = await session.get(Tenant, tenant_id)
-    org = await session.get(Organization, membership.organization_id)
+    student_no, student_name, tenant_name, college_name = identity
+    current = await tenant_service.find_student_eligibility(session, user_id, tenant_id)
+    elig, batch = current or (None, None)
+    thesis_id = await active_thesis_id(session, elig) if elig else None
     return {
-        "eligible": elig.status == "ELIGIBLE" and batch.status == "OPEN",
-        "status": elig.status,
-        "student_no": elig.student_no,
-        "student_name": elig.student_name,
-        "supervisor_name": elig.supervisor_name,
-        "degree_type": elig.degree_type,
-        "tenant_name": tenant.name if tenant else "",
-        "college_name": org.name if org else "",
-        "batch_id": str(elig.review_batch_id),
+        "eligible": elig is not None and batch is not None and elig.status == "ELIGIBLE" and batch.status == "OPEN",
+        "status": elig.status if elig else "UNASSIGNED",
+        "student_no": elig.student_no if elig else student_no,
+        "student_name": elig.student_name if elig else student_name or "",
+        "supervisor_name": elig.supervisor_name if elig else None,
+        "degree_type": elig.degree_type if elig else None,
+        "tenant_name": tenant_name or "",
+        "college_name": college_name or "",
+        "batch_id": str(batch.id) if batch else None,
+        "batch_code": batch.code if batch else None,
+        "active_thesis_id": str(thesis_id) if thesis_id else None,
+        "batch_status": batch.status if batch else None,
         "batch_name": batch.name if batch else "",
         "deadline": batch.end_at.isoformat() if batch and batch.end_at else "",
     }

@@ -1,29 +1,27 @@
 <script setup lang="ts">
 import { computed } from 'vue'
-import type { ReviewDimensionKey } from '@/demo/types'
+import { scoreInputError, type ReviewDimensionKey } from '../scoring'
 
 const props = defineProps<{
-  /** 维度 key：与 REVIEW_SCORE_TEMPLATE 一一对应（组件不再反向按 label 查找）。 */
   dimensionKey: ReviewDimensionKey
   label: string
   max: number
   guide: string
-  modelValue: number
+  modelValue: number | null
   evaluation?: string
   locked: boolean
 }>()
 const emit = defineEmits<{
-  'update:modelValue': [value: number]
+  'update:modelValue': [value: number | null]
   'update:evaluation': [value: string]
 }>()
 
 const guideId = computed(() => `dimension-guide-${props.dimensionKey}`)
-const hasError = computed(() => {
-  const value = props.modelValue
-  if (!Number.isFinite(value)) return true
-  return value < 0 || value > props.max
-})
-const errorMessage = computed(() => `分值应在 0–${props.max} 之间（满分 ${props.max}）。`)
+const errorMessage = computed(() => props.modelValue == null ? '' : scoreInputError(props.modelValue, props.max))
+function updateScore(event: Event) {
+  const input = event.target as HTMLInputElement
+  emit('update:modelValue', input.value === '' ? null : input.valueAsNumber)
+}
 </script>
 
 <template>
@@ -37,29 +35,32 @@ const errorMessage = computed(() => `分值应在 0–${props.max} 之间（满�
         <input
           type="number"
           min="0"
+          step="1"
+          required
+          placeholder="待填"
+          :aria-invalid="!!errorMessage"
           :max="max"
           :name="dimensionKey"
           :value="modelValue"
           :disabled="locked"
-          :aria-describedby="guideId"
-          @input="
-            emit('update:modelValue', Number(($event.target as HTMLInputElement).value))
-          "
+          :aria-describedby="guide ? guideId : undefined"
+          @input="updateScore"
         />
       </label>
-      <p v-if="hasError" class="dimension__error" data-score-error role="alert">
+      <small v-if="modelValue === 0" class="dimension__zero">已评 0 分</small>
+      <p v-if="errorMessage" class="dimension__error" data-score-error role="alert">
         {{ errorMessage }}
       </p>
     </div>
-    <p class="dimension__guide" :id="guideId" data-dimension-guide>{{ guide }}</p>
+    <p v-if="guide" class="dimension__guide" :id="guideId" data-dimension-guide>{{ guide }}</p>
     <label class="dimension__evaluation">
-      <span>可选评价</span>
+      <span>评语（选填）</span>
       <textarea
         rows="2"
         :name="`evaluations.${dimensionKey}`"
         :value="evaluation ?? ''"
         :disabled="locked"
-        placeholder="（选填）针对该维度的具体评语"
+        :placeholder="locked ? '未填写' : undefined"
         @input="
           emit('update:evaluation', ($event.target as HTMLTextAreaElement).value)
         "
@@ -71,78 +72,86 @@ const errorMessage = computed(() => `分值应在 0–${props.max} 之间（满�
 <style scoped>
 .dimension {
   display: grid;
-  grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr);
-  gap: 0.45rem 0.75rem;
+  min-width: 0;
+  grid-template-columns: 5.5rem minmax(0, 1fr);
+  align-items: start;
+  align-content: start;
+  gap: 0 .75rem;
   margin: 0;
-  padding: 0.6rem 0.75rem;
-  border: 1px solid #e1e6ea;
-  border-radius: 0.35rem;
-  background: #fbfcfe;
+  padding: .75rem 0;
+  border: 0;
 }
-
+/* 浮动后的 legend 按普通格子排版，不压在分隔线上 */
 .dimension legend {
+  float: left;
   grid-column: 1 / -1;
-  padding: 0 0.25rem;
-  color: #344652;
-  font-size: 0.75rem;
-  font-weight: 700;
+  padding: 0 0 .375rem;
+  color: var(--color-text-strong);
+  font-size: .875rem;
+  font-weight: 600;
+  line-height: 1.5;
 }
-
 .dimension legend small {
-  margin-left: 0.35rem;
-  color: #84909a;
-  font-size: 0.62rem;
+  margin-left: .375rem;
+  color: var(--color-text-secondary);
+  font-size: .75rem;
   font-weight: 400;
+  font-variant-numeric: tabular-nums;
 }
-
-.dimension__score {
-  display: grid;
-  gap: 0.3rem;
-}
-
-.dimension__score-label,
-.dimension__evaluation {
-  display: grid;
-  gap: 0.25rem;
-}
-
-.dimension__score-label span,
-.dimension__evaluation span {
-  color: #71808c;
-  font-size: 0.64rem;
-}
-
-.dimension input {
-  width: 100%;
-  padding: 0.5rem;
-  border: 1px solid #cbd4dc;
-  border-radius: 0.25rem;
-  background: #fff;
-  font-family: var(--font-data);
-  text-align: right;
-}
-
-.dimension textarea {
-  width: 100%;
-  padding: 0.5rem;
-  border: 1px solid #cbd4dc;
-  border-radius: 0.25rem;
-  background: #fff;
-  resize: vertical;
-  line-height: 1.6;
-  font-size: 0.7rem;
-}
-
 .dimension__guide {
+  grid-area: 2 / 1 / auto / -1;
   margin: 0;
-  color: #7a8791;
-  font-size: 0.66rem;
+  padding-bottom: .375rem;
+  color: var(--color-text-secondary);
+  font-size: .75rem;
   line-height: 1.55;
 }
+.dimension__score { display: grid; grid-area: 3 / 1; gap: .25rem; min-width: 0; }
+.dimension__evaluation { grid-area: 3 / 2; min-width: 0; }
+.dimension__score-label, .dimension__evaluation { display: grid; gap: .25rem; }
+.dimension__score-label span, .dimension__evaluation span { color: var(--color-text-secondary); font-size: .75rem; }
 
-.dimension__error {
-  margin: 0;
-  color: #b03232;
-  font-size: 0.64rem;
+.dimension :is(input, textarea) {
+  width: 100%;
+  min-width: 0;
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--color-bg);
+  color: var(--color-text-primary);
+  transition: border-color var(--duration-fast), background-color var(--duration-fast);
+}
+.dimension :is(input, textarea):enabled:hover { border-color: var(--color-border-hover); }
+.dimension :is(input, textarea):enabled:focus-visible { border-style: solid; border-color: var(--color-focus); outline-offset: 0; }
+.dimension :is(input, textarea)::placeholder { color: var(--color-text-tertiary); opacity: 1; font-weight: 400; }
+/* 浅灰底上的提示文字用说明色，保持 4.5:1 */
+.dimension :is(input, textarea:disabled)::placeholder { color: var(--color-text-secondary); }
+.dimension input {
+  height: 2.75rem;
+  padding: 0 .75rem;
+  appearance: textfield;
+  font-size: 1.125rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+.dimension input::-webkit-inner-spin-button { appearance: none; }
+/* 未填为虚线框，主动填写的 0 与其他分值同为实线 */
+.dimension input:placeholder-shown { border-style: dashed; border-color: var(--color-border-hover); background: var(--color-fill); font-size: .875rem; }
+.dimension input[aria-invalid='true'] { border-color: var(--color-danger); }
+.dimension textarea {
+  min-height: 2.75rem;
+  padding: .5rem .625rem;
+  background: var(--color-paper);
+  font-size: .875rem;
+  line-height: 1.6;
+  resize: vertical;
+}
+/* 只读内容仍要可读，不用禁用文字色 */
+.dimension :is(input, textarea):disabled { border-color: var(--color-border); background: var(--color-fill); opacity: 1; }
+.dimension__zero { color: var(--color-text-secondary); font-size: .75rem; text-align: right; }
+.dimension__error { margin: 0; color: var(--color-danger); font-size: .75rem; line-height: 1.5; }
+@media (max-width: 640px) {
+  .dimension { grid-template-columns: 5rem minmax(0, 1fr); }
+  .dimension textarea { font-size: 1rem; }
 }
 </style>

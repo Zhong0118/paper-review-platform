@@ -4,29 +4,25 @@ export const studentNotificationRoutes: RouteRecordRaw[] = [
   {
     path: '/student/dashboard',
     name: '学生工作台',
-    // U2-3：真实模式用新的“我的送审”；demo 模式保留旧页
-    component: () => import.meta.env.VITE_DEMO_MODE === 'true'
-      ? import('@/modules/thesis/pages/StudentDashboardPage.vue')
-      : import('@/modules/thesis/workspace/StudentPortalPage.vue'),
+    component: () => import('@/modules/thesis/pages/StudentDashboardPage.vue'),
     meta: { roleCodes: ['student'], layout: 'portal', pageId: 'PAGE-002' },
   },
   {
     path: '/student/results',
     name: '学生评审结果',
-    // U2-6：真实模式用正式反馈阅读页；demo 模式保留旧页
-    component: () => import.meta.env.VITE_DEMO_MODE === 'true'
-      ? import('@/modules/result/pages/StudentResultPage.vue')
-      : import('@/modules/result/feedback/StudentFeedbackPage.vue'),
+    component: () => import('@/modules/result/pages/StudentResultPage.vue'),
     meta: { roleCodes: ['student'], layout: 'portal', pageId: 'PAGE-012' },
   },
   {
     path: '/notifications',
     name: '消息通知',
-    component: () => import('@/modules/shared/pages/NotificationCenterPage.vue'),
+    component: () => import.meta.env.VITE_DEMO_MODE === 'true'
+      ? import('@/modules/shared/pages/NotificationCenterPage.vue')
+      : Promise.reject(new Error('消息通知仅在演示模式可用')),
     meta: {
       roleCodes: ['student', 'supervisor', 'school_reviewer', 'platform_reviewer', 'expert'],
       layout: 'portal',
-      pageId: 'PAGE-015',
+      demoOnly: true, pageId: 'PAGE-015',
     },
   },
 ]

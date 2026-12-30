@@ -41,7 +41,7 @@ def without_templates(text, templates):
 
 def compare_comments(current: str, history: list[dict], *, config=None) -> dict:
     # Defaults are the existing conclusion labels; service calls inject the versioned configuration.
-    config = config if config is not None else {'version': 'own-history-v1',
+    config = config if config is not None else {'version': 'own-history-v2',
         'templates': ('建议通过', '建议修改', '不通过', '修改后通过')}
     templates = config['templates']
     current_normal, offsets = without_templates(current, templates)
@@ -66,6 +66,16 @@ def compare_comments(current: str, history: list[dict], *, config=None) -> dict:
             continue
         blocks = [(0, len(current_normal))] if exact else [
             (block.a, block.size) for block in SequenceMatcher(None, current_normal, candidate).get_matching_blocks() if block.size >= 3]
+        if not blocks:
+            # SequenceMatcher can discard every frequent character. A threshold hit
+            # guarantees a shared trigram. Extend one such anchor in linear time.
+            start = next(i for i in range(len(current_normal) - 2) if current_normal[i:i+3] in other)
+            at = candidate.index(current_normal[start:start+3])
+            size = 3
+            while (start + size < len(current_normal) and at + size < len(candidate)
+                   and current_normal[start + size] == candidate[at + size]):
+                size += 1
+            blocks = [(start, size)]
         fragments = []
         for start, size in blocks:
             left, right = offsets[start][0], offsets[start + size - 1][1]
@@ -97,7 +107,8 @@ async def own_history(session, user, task_id):
         .where(Expert.user_id == user.id, ExpertTask.id != task_id, ExpertTask.status == 'SUBMITTED',
                Result.is_current.is_(True), Thesis.current_version_id == ReviewRound.thesis_version_id,
                Thesis.stage.in_(('RESULT_PROCESSING', 'COMPLETED')),
-               ReviewRound.status.in_(('RESULT_READY', 'COMPLETED')),
+               # Normal submissions advance the thesis while the round stays ACTIVE.
+               ReviewRound.status.in_(('ACTIVE', 'RESULT_READY', 'COMPLETED')),
                created >= func.statement_timestamp() - text("INTERVAL '365 days'"))
         .order_by(created.desc(), identity.desc()).limit(201))
     rows = (await session.execute(query)).mappings().all()
@@ -114,13 +125,18 @@ def comment_text(payload):
     return '\n'.join(parts), spans
 
 
-async def checked_report(session, user, task_id, payload, rule_snapshot):
+async def checked_report(session, user, task, round_, payload):
     import hashlib
     import json
     from app.modules.review.comment_checks import review_report, payload_hash, load_dictionary
+    from app.modules.review.comment_relevance import topic_check
     dictionary = load_dictionary()
-    report = review_report(payload, rule_snapshot, dictionary=dictionary)
-    rows, coverage = await own_history(session, user, task_id)
+    report = review_report(payload, round_.rule_snapshot, dictionary=dictionary)
+    relevance, warning = await topic_check(session, user, task, round_, payload)
+    report['relevance'] = relevance
+    if warning:
+        report['findings'].append(warning)
+    rows, coverage = await own_history(session, user, task.id)
     current, spans = comment_text(payload)
     similarity = compare_comments(current, [{'text': comment_text(row['comments'])[0]} for row in rows],
                                   config=dictionary['similarity'])
@@ -146,6 +162,8 @@ async def checked_report(session, user, task_id, payload, rule_snapshot):
                     'start': left - start, 'end': right - start, 'severity': 'WARN',
                     'message': '与本人历史评语存在相同或相似片段，请结合本次论文核对；不是抄袭认定', 'suggestion': None})
     report['similarity'] = similarity
-    report['rule_version'] += ':' + fingerprint
-    report['payload_hash'] = payload_hash(payload, report['rule_version'])
+    report['rule_version'] += ':topic-v1:' + fingerprint
+    # Bind the acknowledgement privately to this task, edition and evidence scope.
+    basis = json.dumps([report['rule_version'], str(task.id), str(round_.thesis_version_id), relevance], sort_keys=True)
+    report['payload_hash'] = payload_hash(payload, basis)
     return report

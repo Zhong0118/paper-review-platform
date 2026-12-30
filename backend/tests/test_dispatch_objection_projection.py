@@ -8,8 +8,7 @@ from app.modules.dispatch.models import ExpertTask
 from app.modules.expert.models import Expert
 from app.modules.result.objection_models import Objection
 from app.modules.user.models import User
-from tests.helpers import auth, login, ready_thesis, published_thesis
-from tests.test_dispatch import expert_id
+from tests.helpers import assignment_payload, auth, login, ready_thesis, published_thesis
 
 
 @pytest.mark.asyncio
@@ -23,8 +22,8 @@ async def test_rejected_task_reopens_dispatch_without_reopening_occupied_seat(cl
     assert await actions() == []
     await client.post(f"/api/v1/school-review/theses/{thesis['id']}:confirm-dispatch", headers=auth(school), json={"version": thesis["version"]})
     assert await actions() == ["ASSIGN_EXPERT"]
-    zhou = await expert_id(client, platform, thesis["id"], "zhou")
-    first = await client.post(f"/api/v1/platform-review/theses/{thesis['id']}:assign", headers=auth(platform), json={"expert_id": zhou})
+    zhou = await assignment_payload(client, platform, thesis["id"], "expert.zhou")
+    first = await client.post(f"/api/v1/platform-review/theses/{thesis['id']}:assign", headers=auth(platform), json=zhou)
     assert first.status_code == 200
     task_id = first.json()["data"]["task"]["id"]
     assert await actions() == ["REASSIGN_EXPERT"]
@@ -33,12 +32,14 @@ async def test_rejected_task_reopens_dispatch_without_reopening_occupied_seat(cl
     qian = (await db_session.execute(select(Expert).join(User, User.id == Expert.user_id).where(User.username == "expert.qian"))).scalar_one()
     qian.discipline_codes = ["0812"]
     await db_session.flush()
-    second = await client.post(f"/api/v1/platform-review/theses/{thesis['id']}:assign", headers=auth(platform), json={"expert_id": str(qian.id)})
+    candidate = await assignment_payload(client, platform, thesis["id"], "expert.qian")
+    second = await client.post(f"/api/v1/platform-review/theses/{thesis['id']}:assign", headers=auth(platform), json=candidate)
     assert second.status_code == 200, second.text
     assert second.json()["data"]["task"]["id"] != task_id
     assert (await db_session.get(ExpertTask, UUID(task_id))).status == "REJECTED"
     assert await actions() == ["REASSIGN_EXPERT"]
-    assert (await client.post(f"/api/v1/platform-review/theses/{thesis['id']}:assign", headers=auth(platform), json={"expert_id": zhou})).status_code == 409
+    zhou = await assignment_payload(client, platform, thesis["id"], "expert.zhou")
+    assert (await client.post(f"/api/v1/platform-review/theses/{thesis['id']}:assign", headers=auth(platform), json=zhou)).status_code == 409
 
 
 @pytest.mark.asyncio

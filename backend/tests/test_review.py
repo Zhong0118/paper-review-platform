@@ -28,6 +28,23 @@ async def test_save_and_reload_draft(client: AsyncClient, seed):
 
 
 @pytest.mark.asyncio
+async def test_partial_scores_round_trip_only_in_draft(client: AsyncClient, seed):
+    expert, _, task_id = await accepted_task(client, seed)
+    task = f"/api/v1/expert/tasks/{task_id}"
+    draft = {**VALID_DRAFT, "topicValue": 0, "innovation": None, "expected_revision": 0}
+    for invalid in (26, -1, "0", 2.5):
+        rejected = await client.put(task + "/draft", headers=auth(expert), json={**draft, "innovation": invalid})
+        assert rejected.status_code == 422
+    saved = await client.put(task + "/draft", headers=auth(expert), json=draft)
+    assert saved.status_code == 200, saved.text
+    loaded = (await client.get(task + "/draft", headers=auth(expert))).json()["data"]
+    assert loaded["innovation"] is None and loaded["topicValue"] == 0
+    rejected = await client.post(task + ":submit-final", headers=auth(expert, "incomplete"),
+                                 json={**draft, "expected_revision": loaded["revision"]})
+    assert rejected.status_code == 422
+
+
+@pytest.mark.asyncio
 async def test_submit_final_locks_and_moves_to_result_processing(client: AsyncClient, seed):
     expert, student, task_id = await accepted_task(client, seed)
     res = await client.post(

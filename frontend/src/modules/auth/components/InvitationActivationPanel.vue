@@ -102,14 +102,14 @@ function activateAccount() {
 .activation-panel__note {
   margin-bottom: 1rem;
   padding: 0.875rem;
-  border-left: 3px solid var(--border-strong);
-  background: var(--muted);
+  border-left: 3px solid #5b6b7a;
+  background: #edf1f4;
 }
 
 .activation-panel__note strong,
 .activation-form label span,
 .invitation-card label span {
-  color: var(--foreground);
+  color: #33414d;
   font-size: 0.8125rem;
   font-weight: 650;
 }
@@ -122,37 +122,37 @@ function activateAccount() {
 }
 
 .activation-panel__note span {
-  color: var(--muted-foreground);
+  color: #687682;
 }
 
 .activation-form input,
 .invitation-card input {
   width: 100%;
-  height: 2.5rem;
+  height: 2.75rem;
   padding: 0 0.75rem;
-  border: 1px solid var(--input);
-  border-radius: var(--radius);
-  background: var(--background);
+  border: 1px solid #cbd4dc;
+  border-radius: 0.375rem;
+  background: #fbfcfe;
 }
 
 .activation-form__primary,
 .activation-form__secondary {
-  min-height: 2.5rem;
-  border-radius: var(--radius);
+  min-height: 2.75rem;
+  border-radius: 0.375rem;
   font-weight: 650;
   cursor: pointer;
 }
 
 .activation-form__primary {
-  border: 1px solid var(--primary);
-  background: var(--primary);
+  border: 1px solid #1b4f8a;
+  background: #1b4f8a;
   color: white;
 }
 
 .activation-form__secondary {
-  border: 1px solid var(--border-strong);
+  border: 1px solid #b8c4ce;
   background: white;
-  color: var(--foreground);
+  color: #33414d;
 }
 
 .activation-form__primary:disabled,
@@ -164,8 +164,8 @@ function activateAccount() {
 .invitation-card {
   margin-top: 1rem;
   padding: 1rem;
-  border: 1px solid var(--border);
-  background: var(--muted);
+  border: 1px solid #cbd9e5;
+  background: #f7fafc;
 }
 
 .invitation-card div {
@@ -174,34 +174,28 @@ function activateAccount() {
   justify-content: space-between;
   gap: 1rem;
   padding-bottom: 0.5rem;
-  border-bottom: 1px solid var(--border);
+  border-bottom: 1px solid #e1e7ec;
 }
 
 .invitation-card div span {
-  color: var(--muted-foreground);
+  color: #74818c;
   font-size: 0.75rem;
 }
 
 .invitation-card div strong {
-  color: var(--foreground);
+  color: #263746;
   font-size: 0.8125rem;
 }
 
 .activation-panel__error {
   margin: 0.875rem 0 0;
-  color: var(--destructive);
+  color: #a62929;
 }
 
 .activation-panel__notice {
   margin: 0.875rem 0 0;
   padding: 0.625rem 0.75rem;
-  background: var(--warning-soft);
-  color: var(--warning);
-}
-
-input:focus-visible {
-  border-color: var(--ring);
-  outline: none;
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--ring) 50%, transparent);
+  background: #fff6e8;
+  color: #8d440c;
 }
 </style>

@@ -2,7 +2,7 @@ from tests.pdf_samples import pdf_bytes
 import pytest
 from httpx import AsyncClient
 
-from tests.helpers import attach_files, auth, create_draft, login, submit_current_draft
+from tests.helpers import attach_files, auth, create_draft, login, submit_current_draft, confirm_current_report
 
 
 @pytest.mark.asyncio
@@ -50,7 +50,7 @@ async def test_school_cannot_pass_failed_check(client: AsyncClient, seed):
         json={"version": thesis["version"]},
     )
     assert submitted.json()["data"]["stage"] == "DRAFT"
-    confirmed = await client.post(
+    confirmed = await confirm_current_report(client,
         f"/api/v1/school-review/theses/{thesis['id']}:confirm-anonymization",
         headers=auth(school, idempotency="bad-pass"),
         json={"decision": "PASS", "version": submitted.json()["data"]["version"]},

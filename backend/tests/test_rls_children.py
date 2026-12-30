@@ -53,9 +53,9 @@ async def test_published_children_follow_role_and_school_scope_without_task_read
             expert = await login(client, "expert.zhou", runtime.seed_password)
             system = await login(client, "admin.system", runtime.seed_password)
             for token, expected in (
-                (student_a, (2, 1, 0, 1, 1, 0)),
+                (student_a, (2, 1, 0, 0, 1, 0)),
                 (school_a, (2, 1, 0, 1, 1, 1)),
-                (supervisor, (0, 0, 0, 1, 1, 0)),
+                (supervisor, (0, 0, 0, 0, 1, 0)),
                 (student_b, (0, 0, 0, 0, 0, 0)),
                 (school_b, (0, 0, 0, 0, 0, 0)),
                 # E07 identity findings are visible only to the student/school.
@@ -68,6 +68,14 @@ async def test_published_children_follow_role_and_school_scope_without_task_read
                     counts = tuple([await session.scalar(text(f"SELECT count(*) FROM {table}"))
                                     for table in (*CHILD_TABLES, "expert_tasks")])
                     assert counts == expected
+                    assert await session.scalar(text('SELECT count(*) FROM review_check_receipts')) == int(token is expert)
+                    if token is school_a:
+                        summary = await session.scalar(text('SELECT check_summary FROM review_result_versions'))
+                        assert set(summary) == {'rule_version', 'codes', 'counts', 'confirmed_at'}
+                        assert expert['user']['id'] not in str(summary)
+                        assert not await session.scalar(text(
+                            "SELECT has_column_privilege(current_user, 'review_correction_requests', 'requested_by', 'SELECT')"
+                        ))
             published = await client.get(
                 f"/api/v1/my/theses/{thesis_a}/published-result", headers=auth(student_a))
             assert published.status_code == 200, published.text
@@ -331,14 +339,14 @@ async def test_detached_old_file_cannot_be_linked_to_new_draft():
                                base_url="http://test") as client:
             student = await login(client, "student.lin", runtime.seed_password)
             first = await create_draft(client, student)
-            await attach_files(client, student, first["id"])
+            revision = await attach_files(client, student, first["id"])
             async with runtime.session_factory() as session:
                 await bind_candidate_identity(session, verified_access_claims(student["access_token"]))
                 old_file = await session.scalar(text("""
                     SELECT file_id FROM thesis_version_files
                     WHERE thesis_id = :thesis AND purpose = 'anonymous'
                 """), {"thesis": UUID(first["id"])})
-            deleted = await client.delete(f"/api/v1/theses/{first['id']}", headers=auth(student))
+            deleted = await client.delete(f"/api/v1/theses/{first['id']}", headers={**auth(student), 'If-Draft-Revision':revision})
             assert deleted.status_code == 200, deleted.text
             replacement = await create_draft(client, student, title="重建草稿")
         async with runtime.session_factory() as session:

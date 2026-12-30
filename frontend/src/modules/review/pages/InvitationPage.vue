@@ -1,21 +1,25 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, ref } from 'vue'
-import { useRouter } from 'vue-router'
+import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import BlindRail from '@/components/app/BlindRail.vue'
 import PageHeader from '@/components/app/PageHeader.vue'
 import { useScenarioService } from '@/demo/serviceProvider'
-import { beijingTime } from '@/api/taskTiming'
-import { acceptTask, getInvitation, listExpertTasks, rejectTask } from '@/api/expertTasks'
-import type { ExpertTaskSummary } from '@/demo/types'
+import { reviewPeriod } from '@/api/taskTiming'
+import AcceptTaskDialog from '../components/AcceptTaskDialog.vue'
+import { isAccessDenied, isConflict } from '@/api/errors'
+import { getInvitation, listExpertTasks, rejectTask } from '@/api/expertTasks'
+import { toExpertTask, type ExpertTaskItem } from '../task'
 import PortalLayout from '@/layouts/PortalLayout.vue'
 import { portalMenus } from '@/router/menus'
 import { useAuthStore } from '@/stores/auth'
 
 const router = useRouter()
+const route = useRoute()
+const auth = useAuthStore()
 const demoEnabled = import.meta.env.VITE_DEMO_MODE === 'true'
 const service = demoEnabled ? useScenarioService() : null
 
-const task = ref<ExpertTaskSummary | null>(null)
+const task = ref<ExpertTaskItem | null>(null)
 const loading = ref(true)
 const error = ref('')
 
@@ -30,11 +34,6 @@ const rejectDialogOpener = ref<HTMLElement | null>(null)
 
 // 接受二次确认
 const acceptOpen = ref(false)
-const acceptPending = ref(false)
-const acceptError = ref('')
-const acceptDialog = ref<HTMLElement | null>(null)
-const acceptDialogOpener = ref<HTMLElement | null>(null)
-
 const isOtherReason = computed(() => rejectReason.value === '其他')
 // 提交原因：选择「其他」时必须以「其他：说明」提交（设计规格 §5.6 下拉+说明）。
 const submittedReason = computed(() =>
@@ -48,102 +47,48 @@ const canConfirmReject = computed(
     (rejectReason.value !== '其他' || rejectOtherDetail.value.trim() !== ''),
 )
 
-onMounted(async () => {
+let generation = 0
+async function loadInvitation() {
+  const request = ++generation
+  task.value = null
+  error.value = ''
+  loading.value = true
+  acceptOpen.value = rejectOpen.value = false
+  rejectPending.value = false
+  rejectError.value = ''
   try {
     if (demoEnabled && service) {
       const tasks = await service.listExpertTasks({ own: true })
-      task.value = tasks.find((t) => t.status === 'INVITED') ?? tasks[0] ?? null
-    } else {
-      const tasks = await listExpertTasks()
-      const invited = tasks.find((t) => t.status === 'INVITED')
-      task.value = invited
-        ? ({
-            id: invited.id,
-            status: invited.status,
-            thesisTitle: '',
-            anonymousId: invited.id.slice(0, 8),
-          } as unknown as ExpertTaskSummary)
-        : null
-      if (invited) {
-        const invitation = await getInvitation(invited.id)
-        task.value = {
-          ...(task.value as ExpertTaskSummary),
-          anonymousId: invitation.anonymous_id,
-          acceptBy: beijingTime(invitation.deadline?.accept_due_at),
-          overdue: invitation.deadline?.overdue ?? false,
-          anonymousTitle: invitation.anonymous_title || '匿名论文',
-          discipline: { code: invitation.discipline_code, name: invitation.discipline_name },
-        } as ExpertTaskSummary
-      }
-    }
-  } catch (err) {
-    error.value = err instanceof Error ? err.message : '邀请信息加载失败。'
-  } finally {
-    loading.value = false
-  }
-})
-
-async function requestAccept() {
-  if (!task.value) return
-  acceptOpen.value = true
-  acceptError.value = ''
-  if (document.activeElement instanceof HTMLElement) {
-    acceptDialogOpener.value = document.activeElement
-  }
-  await nextTick()
-  acceptDialog.value?.querySelector<HTMLElement>('[data-action="confirm-accept-task"]')?.focus()
-}
-
-async function cancelAccept() {
-  if (acceptPending.value) return
-  acceptOpen.value = false
-  acceptError.value = ''
-  await nextTick()
-  acceptDialogOpener.value?.focus()
-  acceptDialogOpener.value = null
-}
-
-function handleAcceptKeydown(event: KeyboardEvent) {
-  if (event.key === 'Escape') {
-    event.preventDefault()
-    void cancelAccept()
-    return
-  }
-  if (event.key !== 'Tab') return
-  const focusable = Array.from(
-    acceptDialog.value?.querySelectorAll<HTMLElement>(
-      'button:not(:disabled), select, textarea, input',
-    ) ?? [],
-  )
-  if (focusable.length === 0) return
-  const activeIndex = focusable.indexOf(document.activeElement as HTMLElement)
-  const nextIndex = event.shiftKey
-    ? activeIndex <= 0
-      ? focusable.length - 1
-      : activeIndex - 1
-    : activeIndex < 0 || activeIndex === focusable.length - 1
-      ? 0
-      : activeIndex + 1
-  event.preventDefault()
-  focusable[nextIndex]?.focus()
-}
-
-async function confirmAccept() {
-  if (!task.value || acceptPending.value) return
-  acceptPending.value = true
-  acceptError.value = ''
-  try {
-    if (!demoEnabled) {
-      await acceptTask(task.value.id)
-      await router.push({ path: '/expert/review', query: { task_id: task.value.id } })
+      if (request === generation) task.value = tasks.find(t => t.status === 'INVITED') ?? tasks[0] ?? null
       return
     }
-    if (service) await service.acceptExpertTask(task.value.id)
-    await router.push('/expert/review')
+    const id = route.query.task_id
+    const pending = (await listExpertTasks()).filter(t => t.status === 'INVITED')
+    if (request !== generation) return
+    if (id === undefined && !pending.length) return
+    const selected = id === undefined && pending.length === 1 ? pending[0] : pending.find(t => t.id === id)
+    if (!selected) throw new Error('请从任务列表选择有效的待接邀请')
+    const invitation = await getInvitation(selected.id)
+    if (request !== generation) return
+    if (invitation.id !== selected.id || invitation.status !== 'INVITED') {
+      throw new Error('邀请状态已变更，请返回任务列表')
+    }
+    task.value = toExpertTask(invitation)
   } catch (err) {
-    acceptError.value = err instanceof Error ? err.message : '接受任务失败，请稍后重试。'
-    acceptPending.value = false
+    if (request === generation) error.value = err instanceof Error ? err.message : '邀请信息加载失败'
+  } finally {
+    if (request === generation) loading.value = false
   }
+}
+
+watch([() => route.query.task_id, () => auth.user?.id], loadInvitation, { immediate: true })
+onBeforeUnmount(() => generation++)
+
+function unavailable() {
+  acceptOpen.value = rejectOpen.value = false
+  rejectPending.value = false
+  task.value = null
+  error.value = '邀请状态已变更，请从任务列表重新核对'
 }
 
 async function openRejectDialog() {
@@ -194,14 +139,19 @@ function handleRejectKeydown(event: KeyboardEvent) {
 
 async function confirmReject() {
   if (!task.value || rejectPending.value || !canConfirmReject.value) return
+  const request = generation
   rejectPending.value = true
   rejectError.value = ''
   try {
     if (!demoEnabled) await rejectTask(task.value.id, submittedReason.value)
     else if (service) await service.rejectExpertTask(task.value.id, submittedReason.value)
+    if (request !== generation) return
     rejectOpen.value = false
     task.value = null
+    if (!demoEnabled) await router.replace('/expert/tasks')
   } catch (err) {
+    if (request !== generation) return
+    if (!demoEnabled && (isConflict(err) || isAccessDenied(err))) return unavailable()
     rejectError.value = err instanceof Error ? err.message : '拒绝任务失败，请稍后重试。'
     rejectPending.value = false
   }
@@ -213,21 +163,26 @@ async function confirmReject() {
     :menu-items="portalMenus('expert', demoEnabled)"
     active-path="/expert/tasks"
     context-label="专家端 · 双盲评阅"
-    :user-name="useAuthStore().user?.displayName ?? '周明远教授'"
+    :background-locked="acceptOpen || rejectOpen"
+    :user-name="auth.user?.displayName ?? '周明远教授'"
   >
     <div class="invite-page">
-      <PageHeader
+      <PageHeader v-if="demoEnabled"
         eyebrow="PAGE-009 · REVIEW INVITATION"
         title="评审邀请"
-        :description="demoEnabled ? '确认专业匹配、截止时间、评阅费和回避声明后决定是否接单；拒绝需选择原因并等待平台改派。' : '确认专业匹配与回避声明后决定是否接单；拒绝需选择原因并等待平台改派。'"
+        description="确认专业匹配、截止时间、评阅费和回避声明后决定是否接单；拒绝需选择原因并等待平台改派。"
       />
-      <BlindRail
+      <header v-else class="work-tools">
+        <h1>评审邀请</h1>
+        <RouterLink v-if="task" class="work-link" to="/expert/tasks">返回任务列表</RouterLink>
+      </header>
+      <BlindRail v-if="demoEnabled"
         audience="匿名概要、任务规则与本人回避声明"
         hidden-from="接单前不开放论文正文；始终不展示学生与导师身份"
         stage="接审确认"
       />
 
-      <p v-if="error" class="invite-page__error" role="alert">{{ error }}</p>
+      <p v-if="error" class="invite-page__error" role="alert">{{ error }} · <RouterLink to="/expert/tasks">返回任务列表</RouterLink></p>
       <p v-else-if="loading" class="invite-page__loading">正在加载邀请信息…</p>
       <p v-else-if="!task" class="invite-page__empty">
         当前没有待处理的评审邀请。可前往
@@ -236,11 +191,11 @@ async function confirmReject() {
 
       <section v-else class="invite-sheet">
         <div class="invite-sheet__head">
-          <h2>匿名任务 {{ task.anonymousId }}</h2>
+          <h2>匿名任务 <code>{{ task.anonymousId }}</code></h2>
           <mark data-status="INVITED">待接受</mark>
         </div>
         <dl>
-          <div>
+          <div class="invite-sheet__title">
             <dt>匿名题目</dt>
             <dd>{{ task.anonymousTitle }}</dd>
           </div>
@@ -256,15 +211,22 @@ async function confirmReject() {
             <dt>匹配说明</dt>
             <dd>{{ task.matchNote }}</dd>
           </div>
-          <div v-if="demoEnabled || task.acceptBy">
+          <div>
             <dt>接单截止{{ demoEnabled ? '' : '（北京时间）' }}</dt>
-            <dd><time>{{ task.acceptBy }}</time>{{ !demoEnabled && task.overdue ? ' · 已逾期' : '' }}</dd>
+            <dd>
+              <time v-if="task.acceptBy">{{ task.acceptBy }}</time><template v-else>未设置接单期限</template>
+              <span v-if="!demoEnabled && task.overdue" class="overdue">已逾期，仍可接单</span>
+            </dd>
           </div>
           <div v-if="demoEnabled">
             <dt>评阅截止</dt>
             <dd><time>{{ task.dueAt }}</time></dd>
           </div>
-          <div v-if="demoEnabled">
+          <div v-else>
+            <dt>评阅期限</dt>
+            <dd>{{ reviewPeriod(task.reviewDays) }}</dd>
+          </div>
+          <div v-if="demoEnabled && task.fee != null">
             <dt>评审费用</dt>
             <dd>
               <strong>¥ {{ task.fee.toFixed(2) }}</strong>
@@ -277,16 +239,12 @@ async function confirmReject() {
           </div>
         </dl>
 
-        <label class="invite-sheet__disclosure">
-          <input type="checkbox" checked disabled />
-          我确认不存在应回避的合作、亲属或利益关系，并遵守双盲评阅约定。
-        </label>
+        <p class="invite-sheet__disclosure">接受即确认不存在应回避的合作、亲属或利益关系，并遵守双盲评阅约定。</p>
 
-        <p class="invite-sheet__hint">
+        <p v-if="demoEnabled" class="invite-sheet__hint">
           接受任务前不开放论文正文，接受后可进入在线评阅工作台查看匿名论文材料。
         </p>
-
-        <p v-if="acceptError" class="invite-sheet__error" role="alert">{{ acceptError }}</p>
+        <p v-else class="invite-sheet__hint">接单后可阅读匿名稿，学生和导师身份始终隐藏。</p>
 
         <footer>
           <button
@@ -301,7 +259,7 @@ async function confirmReject() {
             class="invite-sheet__primary"
             type="button"
             data-action="accept-task"
-            @click="requestAccept"
+            @click="acceptOpen = true"
           >
             接受任务并开始评阅
           </button>
@@ -310,44 +268,9 @@ async function confirmReject() {
     </div>
 
     <template #modal>
-      <div v-if="acceptOpen && task" class="dialog-backdrop">
-        <section
-          ref="acceptDialog"
-          class="action-dialog"
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="accept-dialog-title"
-          @keydown="handleAcceptKeydown"
-        >
-          <h2 id="accept-dialog-title">确认接受评审任务？</h2>
-          <p>
-            接受后视同同意双盲评阅约定与回避声明：仅可见匿名版论文材料，不得向任何第三方披露评审内容，也不得联系论文作者。
-          </p>
-          <p>
-            任务 <strong>{{ task.anonymousId }}</strong>
-            <template v-if="demoEnabled"> · 评阅截止 <time>{{ task.dueAt }}</time> · 费用 <strong>¥ {{ task.fee.toFixed(2) }}</strong></template>
-          </p>
-          <p v-if="acceptError" class="action-dialog__error" role="alert">{{ acceptError }}</p>
-          <footer>
-            <button
-              type="button"
-              data-action="cancel-accept"
-              :disabled="acceptPending"
-              @click="cancelAccept"
-            >
-              取消
-            </button>
-            <button
-              type="button"
-              data-action="confirm-accept-task"
-              :disabled="acceptPending"
-              @click="confirmAccept"
-            >
-              {{ acceptPending ? '正在接受…' : '确认接受并进入评阅' }}
-            </button>
-          </footer>
-        </section>
-      </div>
+      <AcceptTaskDialog v-if="acceptOpen && task" :key="task.id" :task="task"
+        @cancel="acceptOpen = false" @unavailable="unavailable"
+        @accepted="router.push(demoEnabled ? '/expert/review' : { path: '/expert/review', query: { task_id: $event } })" />
 
       <div v-if="rejectOpen" class="dialog-backdrop">
         <section
@@ -359,6 +282,10 @@ async function confirmReject() {
           @keydown="handleRejectKeydown"
         >
           <h2 id="reject-dialog-title">拒绝该评审邀请？</h2>
+          <div v-if="task" class="dialog-subject">
+            <span>匿名任务 <code>{{ task.anonymousId }}</code></span>
+            <strong>{{ task.anonymousTitle }}</strong>
+          </div>
           <p>拒绝后该任务将退回平台重新派单。为避免影响评审进度，请选择拒绝原因。</p>
           <label>
             <span>拒绝原因（必选）</span>
@@ -405,142 +332,135 @@ async function confirmReject() {
 <style scoped>
 .invite-page {
   display: grid;
+  width: 100%;
   min-width: 0;
-  gap: 1rem;
+  max-width: 56rem;
+  margin-inline: auto;
+  gap: .875rem;
 }
-
-.invite-page__error {
-  margin: 0;
-  padding: 0.6rem 0.75rem;
-  background: #fbeaea;
-  color: #b03232;
-  font-size: 0.72rem;
-}
-
+.invite-page__error,
 .invite-page__loading,
 .invite-page__empty {
   margin: 0;
-  padding: 0.6rem 0.75rem;
-  color: #7c8993;
-  font-size: 0.72rem;
+  padding: .75rem 1rem;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-bg);
+  color: var(--color-text-secondary);
+  font-size: .875rem;
+  line-height: 1.6;
 }
-
-.invite-page__empty a {
-  color: #1b4f8a;
+.invite-page__error {
+  border-color: var(--color-status-danger-border);
+  background: var(--color-status-danger-bg);
+  color: var(--color-status-danger-fg);
+}
+:is(.invite-page__error, .invite-page__empty) a {
+  color: var(--color-primary);
+  font-weight: 550;
+  text-decoration: underline;
+  text-underline-offset: .2em;
 }
 
 .invite-sheet {
-  padding: 1.25rem;
-  border: 1px solid #d8e0e6;
-  background: #fff;
+  min-width: 0;
+  padding: 1.25rem 1.5rem;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-bg);
+  color: var(--color-text-body);
+  font-size: .875rem;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
 }
-
 .invite-sheet__head {
   display: flex;
-  gap: 0.75rem;
+  gap: .75rem;
   align-items: center;
   justify-content: space-between;
 }
-
 .invite-sheet__head h2 {
   margin: 0;
-  color: #1f2d3a;
-  font-family: var(--font-display);
-  font-size: 1.05rem;
+  color: var(--color-text-secondary);
+  font-size: .875rem;
+  font-weight: 400;
 }
-
+.invite-sheet__head code {
+  margin-left: .25rem;
+  color: var(--color-text-strong);
+  font-family: var(--font-data);
+  font-weight: 600;
+}
 .invite-sheet__head mark {
-  padding: 0.18rem 0.4rem;
-  border-radius: 0.25rem;
-  background: #eef5fc;
-  color: #1b4f8a;
-  font-size: 0.68rem;
+  flex-shrink: 0;
+  padding: .0625rem .5rem;
+  border: 1px solid var(--color-status-warning-border);
+  border-radius: var(--radius-xs);
+  background: var(--color-status-warning-bg);
+  color: var(--color-status-warning-fg);
+  font-size: .75rem;
+  font-weight: 550;
+  line-height: 1.25rem;
 }
 
-.invite-sheet dl {
-  margin: 0.9rem 0 0;
-}
-
+.invite-sheet dl { margin: .5rem 0 0; }
 .invite-sheet dl div {
   display: grid;
-  grid-template-columns: 8rem 1fr;
-  gap: 0.75rem;
-  padding: 0.6rem 0;
-  border-bottom: 1px solid #e5eaee;
+  grid-template-columns: 10.5rem minmax(0, 1fr);
+  gap: .75rem;
+  padding: .625rem 0;
+  border-bottom: 1px solid var(--color-border-subtle);
 }
-
-.invite-sheet dt {
-  color: #74818c;
-  font-size: 0.72rem;
+.invite-sheet dt { color: var(--color-text-secondary); }
+.invite-sheet dd { margin: 0; color: var(--color-text-primary); font-variant-numeric: tabular-nums; }
+/* 题名是首要识别信息，单独占一行 */
+.invite-sheet dl .invite-sheet__title { display: block; padding-top: 0; }
+.invite-sheet__title dt { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.invite-sheet__title dd {
+  color: var(--color-text-strong);
+  font-family: var(--font-display);
+  font-size: 1.25rem;
+  font-weight: 600;
+  line-height: 1.5;
 }
+.invite-sheet dd strong { font-weight: 600; }
+.invite-sheet__fee-note { margin-left: .5rem; color: var(--color-text-secondary); font-size: .8125rem; }
+.overdue { display: inline-block; margin-inline-start: .5rem; color: var(--color-warning); font-weight: 550; }
 
-.invite-sheet dd {
-  margin: 0;
-  color: #344550;
-  font-size: 0.75rem;
-  line-height: 1.6;
-}
-
-.invite-sheet dd strong {
-  color: #1b4f8a;
-}
-
-.invite-sheet__fee-note {
-  margin-left: 0.5rem;
-  color: #7c8993;
-  font-size: 0.68rem;
-}
-
-.invite-sheet__disclosure {
-  display: flex;
-  gap: 0.4rem;
-  align-items: center;
-  margin-top: 0.9rem;
-  color: #4c5b67;
-  font-size: 0.72rem;
-}
-
+.invite-sheet__disclosure { margin: 1rem 0 0; }
 .invite-sheet__hint {
-  margin: 0.9rem 0 0;
-  padding: 0.6rem 0.75rem;
-  background: #f6f8fa;
-  border-left: 3px solid #9db4c9;
-  color: #586874;
-  font-size: 0.7rem;
-  line-height: 1.6;
+  margin: .75rem 0 0;
+  padding: .5rem .75rem;
+  border-left: 3px solid var(--color-blind-rail);
+  background: var(--color-blind-rail-soft);
+  color: var(--color-text-body);
 }
-
-.invite-sheet__error {
-  margin: 0.6rem 0 0;
-  color: #b03232;
-  font-size: 0.7rem;
-}
-
 .invite-sheet footer {
   display: flex;
-  gap: 0.5rem;
+  gap: .5rem;
   justify-content: flex-end;
-  margin-top: 1.1rem;
+  margin-top: 1.25rem;
 }
-
 .invite-sheet footer button {
-  padding: 0.5rem 0.875rem;
-  border-radius: 0.3rem;
-  font-size: 0.75rem;
-  font-weight: 650;
+  min-height: var(--control-height);
+  padding: 0 .875rem;
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--color-bg);
+  color: var(--color-text-body);
+  font-weight: 550;
   cursor: pointer;
+  transition: border-color var(--duration-fast), background-color var(--duration-fast);
 }
-
-.invite-sheet__quiet {
-  border: 1px solid #b8c4ce;
-  background: #fff;
-  color: #4c5b67;
+.invite-sheet footer .invite-sheet__quiet:hover { border-color: var(--color-border-hover); }
+.invite-sheet footer .invite-sheet__primary {
+  border-color: var(--color-primary);
+  background: var(--color-primary);
+  color: var(--color-text-inverse);
 }
-
-.invite-sheet__primary {
-  border: 1px solid #1b4f8a;
-  background: #1b4f8a;
-  color: #fff;
+.invite-sheet footer .invite-sheet__primary:hover {
+  border-color: var(--color-primary-hover);
+  background: var(--color-primary-hover);
 }
 
 .dialog-backdrop {
@@ -550,118 +470,122 @@ async function confirmReject() {
   display: grid;
   place-items: center;
   padding: 1rem;
-  background: color-mix(in srgb, #0d2b47 50%, transparent);
+  background: var(--color-overlay);
 }
-
 .action-dialog {
   display: grid;
   width: min(30rem, 100%);
-  gap: 1rem;
-  padding: 1.25rem;
-  border-radius: 0.5rem;
-  background: #fff;
-  box-shadow: 0 0.5rem 2rem rgb(13 43 71 / 35%);
+  min-width: 0;
+  max-height: calc(100dvh - 2rem);
+  overflow: auto;
+  overflow-wrap: anywhere;
+  gap: .875rem;
+  padding: 1.25rem 1.5rem;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-bg);
+  box-shadow: var(--shadow-lg);
 }
-
-.action-dialog h2,
-.action-dialog p {
-  margin: 0;
-}
-
+.action-dialog :is(h2, p) { margin: 0; }
 .action-dialog h2 {
-  color: #1f2d3a;
-  font-family: var(--font-display);
+  color: var(--color-text-strong);
   font-size: 1.125rem;
+  font-weight: 600;
+  line-height: 1.5;
 }
-
-.action-dialog p,
-.action-dialog label {
-  color: #4b5966;
-  font-size: 0.78rem;
+.action-dialog p {
+  color: var(--color-text-body);
+  font-size: .875rem;
   line-height: 1.65;
 }
+.action-dialog .action-dialog__error {
+  padding: .5rem .75rem;
+  border: 1px solid var(--color-status-danger-border);
+  border-radius: var(--radius-sm);
+  background: var(--color-status-danger-bg);
+  color: var(--color-status-danger-fg);
+}
+.action-dialog footer {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .5rem;
+  justify-content: flex-end;
+  margin-top: .25rem;
+}
+.action-dialog button {
+  min-height: var(--control-height);
+  padding: 0 .875rem;
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--color-bg);
+  color: var(--color-text-body);
+  font-size: .875rem;
+  font-weight: 550;
+  cursor: pointer;
+  transition: border-color var(--duration-fast), background-color var(--duration-fast);
+}
+.action-dialog button:enabled:hover { border-color: var(--color-border-hover); }
+
+.dialog-subject {
+  display: grid;
+  gap: .25rem;
+  padding: .75rem .875rem;
+  border-radius: var(--radius-sm);
+  background: var(--color-fill);
+  color: var(--color-text-body);
+  font-size: .875rem;
+  line-height: 1.55;
+  font-variant-numeric: tabular-nums;
+}
+.dialog-subject strong { color: var(--color-text-strong); font-weight: 600; }
+.dialog-subject code { font-family: var(--font-data); font-size: .8125rem; }
 
 .action-dialog label {
   display: grid;
-  gap: 0.35rem;
+  gap: .375rem;
+  color: var(--color-text-primary);
+  font-size: .875rem;
+  font-weight: 550;
 }
-
-.action-dialog select {
+.action-dialog :is(select, textarea) {
   width: 100%;
-  padding: 0.5rem 0.6rem;
-  border: 1px solid #cbd4dc;
-  border-radius: 0.3rem;
-  background: #fff;
-  color: #344550;
-  font-size: 0.75rem;
+  min-height: var(--control-height);
+  padding: .5rem .625rem;
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--color-bg);
+  color: var(--color-text-primary);
+  font-size: .875rem;
+  font-weight: 400;
+  line-height: 1.6;
 }
-
-.action-dialog .reject-detail {
-  display: grid;
-  gap: 0.35rem;
-}
-
-.action-dialog textarea {
-  width: 100%;
-  padding: 0.5rem 0.6rem;
-  border: 1px solid #cbd4dc;
-  border-radius: 0.3rem;
-  color: #344550;
-  font-size: 0.75rem;
-  font-family: inherit;
-}
-
-.action-dialog__error {
-  color: #b03232 !important;
-}
-
-.action-dialog footer {
-  display: flex;
-  gap: 0.5rem;
-  justify-content: flex-end;
-}
-
-.action-dialog button {
-  padding: 0.5rem 0.875rem;
-  border: 1px solid var(--color-border);
-  border-radius: 0.3rem;
-  background: #fff;
-  color: #3a4a58;
-  font-weight: 650;
-  cursor: pointer;
-}
-
-.action-dialog button[data-action='confirm-accept-task'] {
-  border-color: #1b4f8a;
-  background: #1b4f8a;
-  color: #fff;
-}
-
+.action-dialog :is(select, textarea):hover { border-color: var(--color-border-hover); }
+.action-dialog :is(select, textarea):focus-visible { border-color: var(--color-focus); outline-offset: 0; }
+.action-dialog textarea { resize: vertical; }
+.action-dialog textarea::placeholder { color: var(--color-text-tertiary); opacity: 1; }
 .action-dialog button[data-action='confirm-reject-task'] {
-  border-color: #b03232;
-  background: #b03232;
-  color: #fff;
+  border-color: var(--color-danger);
+  background: var(--color-danger);
+  color: var(--color-text-inverse);
+}
+.action-dialog button[data-action='confirm-reject-task']:enabled:hover {
+  border-color: var(--color-danger-hover);
+  background: var(--color-danger-hover);
 }
 
 .action-dialog button:disabled {
-  border-color: #d8dee3;
-  background: #f2f4f6;
-  color: #a3adb6;
+  border-color: var(--color-border);
+  background: var(--color-fill);
+  color: var(--color-text-disabled);
   cursor: not-allowed;
 }
-
 @media (max-width: 640px) {
-  .invite-sheet dl div {
-    grid-template-columns: 1fr;
-    gap: 0.2rem;
-  }
-
-  .invite-sheet footer {
-    flex-direction: column-reverse;
-  }
-
-  .invite-sheet footer button {
-    width: 100%;
-  }
+  .action-dialog { padding: 1rem; }
+  .action-dialog footer button { flex: 1 1 auto; min-height: var(--control-height-touch); }
+  .action-dialog :is(select, textarea) { font-size: 1rem; }
+  .invite-sheet { padding: 1rem; }
+  .invite-sheet dl div { grid-template-columns: minmax(0, 1fr); gap: .125rem; }
+  .invite-sheet footer { flex-direction: column-reverse; }
+  .invite-sheet footer button { min-height: var(--control-height-touch); }
 }
 </style>

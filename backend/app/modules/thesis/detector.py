@@ -9,8 +9,15 @@ from app.modules.user.models import StudentEligibility
 from app.shared.enums import AnonymizationConclusion
 
 
+_VARIATION_SELECTORS = frozenset(map(chr, (
+    0x180B, 0x180C, 0x180D, 0x180F, *range(0xFE00, 0xFE10), *range(0xE0100, 0xE01F0),
+)))
+
+
 def normalized(text: str) -> str:
-    return "".join(c for c in unicodedata.normalize("NFKC", text) if not c.isspace() and unicodedata.category(c) != "Cf")
+    return "".join(c for c in unicodedata.normalize("NFKC", text)
+                   if not c.isspace() and unicodedata.category(c) != "Cf"
+                   and c not in _VARIATION_SELECTORS)
 
 
 def _scan(text: str, eligibility: StudentEligibility, source: str, page_number=None) -> list[dict]:
@@ -80,7 +87,7 @@ def run_anonymization_check(
     return (AnonymizationConclusion.REVIEW_REQUIRED if uncertain else AnonymizationConclusion.PASS), []
 
 
-DETECTOR_VERSION = "v3-sensitive-pages"
+DETECTOR_VERSION = "v4-sensitive-metadata"
 
 
 def inspection_sources(version, anonymous, inspection):

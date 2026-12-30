@@ -64,10 +64,22 @@ async def is_active(session, task_id):
     )
 
 
+async def pending_task_ids(session):
+    """Platform inbox spans all dates, even when the dispatch queue is filtered."""
+    query = (
+        select(TaskExtension.task_id)
+        .join(ExpertTask, ExpertTask.id == TaskExtension.task_id)
+        .join(ReviewRound, ReviewRound.id == ExpertTask.round_id)
+        .join(Thesis, Thesis.id == ExpertTask.thesis_id)
+        .where(TaskExtension.status == 'PENDING', active_task())
+    )
+    return {str(task_id) for task_id in await session.scalars(query)}
+
+
 async def history(session, task_id=None):
     # Outer joins retain private history after the expert loses access to the paper.
     query = (
-        select(TaskExtension, active_task())
+        select(TaskExtension, active_task(), ReviewRound.anonymous_title)
         .join(ExpertTask, ExpertTask.id == TaskExtension.task_id)
         .outerjoin(ReviewRound, ReviewRound.id == ExpertTask.round_id)
         .outerjoin(Thesis, Thesis.id == ExpertTask.thesis_id)
@@ -75,7 +87,15 @@ async def history(session, task_id=None):
     )
     if task_id is not None:
         query = query.where(TaskExtension.task_id == task_id)
-    return [record(row, bool(active)) for row, active in (await session.execute(query)).all()]
+    now = utc_now()
+    items = []
+    for row, active, title in await session.execute(query):
+        item = record(row, bool(active))
+        if task_id is None:
+            item['title'] = title
+            item['can_approve'] = item['actionable'] and row.requested_due_at > now
+        items.append(item)
+    return items
 
 
 def conflict(message):

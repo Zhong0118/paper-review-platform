@@ -26,7 +26,8 @@ async def rule(c, school, b, accept, review):
 
 async def task(c, platform, thesis, expert):
     r = await c.post(
-        PL + '/theses/' + thesis['id'] + ':assign', headers=auth(platform), json={'expert_id': expert['id']}
+        PL + '/theses/' + thesis['id'] + ':assign', headers=auth(platform),
+        json={'expert_id': expert['id'], 'expected_thesis_version': thesis['version'], 'expected_expert_version': expert['version']},
     )
     assert r.status_code == 200, r.text
     return r.json()['data']['task']['id']
@@ -56,6 +57,8 @@ async def test_deadlines_snapshot_reassignment_and_scoped_views():
                 due['invited_at']
             ) == timedelta(days=2)
             assert (await rule(c, s, put.json()['data'], 3, 9)).status_code == 200
+            invitation = await c.get(EX + '/tasks/' + tid + '/invitation', headers=auth(who))
+            assert invitation.json()['data']['review_days'] == first['review_days'] == 5
             r = await c.post(EX + '/tasks/' + tid + ':accept', headers=auth(who))
             assert r.status_code == 200
             d = (await rows(c, who))[0]['deadline']
@@ -223,6 +226,17 @@ async def test_extension_overdue_reject_retry_approve_and_visibility():
             created = await asyncio.gather(create('one'), create('two'))
             assert sorted(r.status_code for r in created) == [200, 409]
             first = next(r for r in created if r.status_code == 200).json()['data']
+            queue = await c.get(PL + '/dispatch-queue', headers=auth(p))
+            assert queue.headers.get('X-Pending-Extensions') == '1'
+            assert queue.json()['data'][0]['pending_extension'] is True
+            waiting = await c.get(PL + '/dispatch-queue?status_filter=WAITING', headers=auth(p))
+            assert waiting.json()['data'] == [] and waiting.headers['X-Pending-Extensions'] == '1'
+            assert (await rows(c, who))[0]['extension_status'] == 'PENDING'
+            record = (await c.get(PL + '/task-extensions', headers=auth(p))).json()['data'][0]
+            assert record['task_id'] == tid and record['title'] and record['can_approve']
+            progress = await c.get('/api/v1/school-review/progress', headers=auth(s))
+            assert 'X-Pending-Extensions' not in progress.headers
+            assert 'extension' not in progress.text and body['reason'] not in progress.text
 
             async def decide(eid, actor, status, key):
                 return await c.post(
@@ -233,6 +247,7 @@ async def test_extension_overdue_reject_retry_approve_and_visibility():
 
             assert (await decide(first['id'], s, 'APPROVED', 's')).status_code == 403
             assert (await decide(first['id'], p, 'REJECTED', 'reject')).status_code == 200
+            assert (await rows(c, who))[0]['extension_status'] == 'REJECTED'
             assert (await rows(c, who))[0]['deadline'] == clock
             second = (await create('repeat')).json()['data']
             assert (await create('repeat')).json()['data'] == second
@@ -242,6 +257,10 @@ async def test_extension_overdue_reject_retry_approve_and_visibility():
                 'data'
             ]
             assert (await create('third')).status_code == 409
+            assert (await rows(c, who))[0]['extension_status'] == 'APPROVED'
+            queue = await c.get(PL + '/dispatch-queue', headers=auth(p))
+            assert queue.headers['X-Pending-Extensions'] == '0'
+            assert not queue.json()['data'][0]['pending_extension']
             history = (await c.get(url, headers=auth(who))).json()['data']
             assert {x['status'] for x in history} == {'APPROVED', 'REJECTED'}
             assert all(
@@ -284,8 +303,9 @@ async def test_workload_spans_schools_and_drops_rejected_invitation():
                 headers=auth(student),
                 json={'version': draft['version']},
             )
+            report = (await c.get(path, headers=auth(other))).json()['data']['anonymization']
             for action, extra in [
-                (':confirm-anonymization', {'decision': 'PASS'}),
+                (':confirm-anonymization', {'decision': 'PASS', 'expected_report_id': report['report_id']}),
                 (':confirm-dispatch', {}),
             ]:
                 assert res.status_code == 200, res.text
@@ -295,7 +315,7 @@ async def test_workload_spans_schools_and_drops_rejected_invitation():
                     json={'version': res.json()['data']['version'], **extra},
                 )
             assert res.status_code == 200, res.text
-            tid2 = await task(c, p, draft, e)
+            tid2 = await task(c, p, res.json()['data'], e)
 
             async def workload():
                 data = (
@@ -310,6 +330,9 @@ async def test_workload_spans_schools_and_drops_rejected_invitation():
                 )
             ).status_code == 200
             assert await workload() == {'invited': 0, 'in_review': 1, 'total': 1}
+            waiting = (await c.get(PL + '/dispatch-queue?status_filter=WAITING', headers=auth(p))).json()['data']
+            rejected = next(row for row in waiting if row['thesis_id'] == draft['id'])
+            assert rejected['needs_reassignment'] and rejected['allowed_actions'] == ['ASSIGN_EXPERT']
 
 
 async def test_pending_extension_cannot_survive_terminal_command_as_actionable():
@@ -348,6 +371,8 @@ async def test_pending_extension_cannot_survive_terminal_command_as_actionable()
             assert decision.status_code in (200, 409), decision.text
             assert (await approve('again')).status_code == 409
             latest = (await c.get(PL + '/task-extensions', headers=auth(p))).json()['data'][0]
+            queue = await c.get(PL + '/dispatch-queue', headers=auth(p))
+            assert queue.headers['X-Pending-Extensions'] == '0'
             assert not latest['actionable'] and latest['status'] == (
                 'APPROVED' if decision.status_code == 200 else 'PENDING'
             )

@@ -30,7 +30,7 @@ const statNames = {
 
 <template>
   <section class="workspace-filters" aria-label="论文筛选与统计">
-    <div class="workspace-filters__tabs" role="group" aria-label="按处理状态筛选">
+    <div class="workspace-filters__tabs work-tabs" role="group" aria-label="按处理状态筛选">
       <button
         v-for="item in filters"
         :key="item.key"
@@ -42,7 +42,7 @@ const statNames = {
         @click="emit('update:modelValue', item.key)"
       >
         <span>{{ item.label }}</span>
-        <strong v-if="item.stat">{{ stats[item.stat] }}</strong>
+        <strong v-if="item.stat" data-tab-count>{{ stats[item.stat] }}</strong>
       </button>
     </div>
     <label class="workspace-filters__search">
@@ -51,7 +51,7 @@ const statNames = {
         data-search-theses
         type="search"
         :value="search"
-        placeholder="题目、盲审编号或专业"
+        placeholder="题目、论文编号、批次或专业"
         @input="emit('update:search', ($event.target as HTMLInputElement).value)"
       />
     </label>
@@ -61,73 +61,67 @@ const statNames = {
 <style scoped>
 .workspace-filters {
   display: flex;
-  gap: 1rem;
+  gap: 0.75rem 1.5rem;
   align-items: end;
-  justify-content: space-between;
-  padding: 0.75rem;
-  border: 1px solid var(--color-border);
-  background: var(--color-bg);
 }
 
 .workspace-filters__tabs {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.5rem;
-}
-
-.workspace-filters__tabs button {
-  display: inline-flex;
-  min-height: 2.5rem;
-  gap: 0.5rem;
-  align-items: center;
-  padding: 0.45rem 0.75rem;
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-sm);
-  background: var(--color-bg);
-  color: var(--color-text-secondary);
-  cursor: pointer;
-}
-
-.workspace-filters__tabs button.is-active {
-  border-color: var(--color-primary);
-  background: var(--color-primary-50);
-  color: var(--color-primary-active);
-}
-
-.workspace-filters__tabs strong {
-  font-family: var(--font-data);
-  font-size: 0.75rem;
+  flex: 1;
+  min-width: 0;
 }
 
 .workspace-filters__search {
-  display: grid;
-  min-width: min(19rem, 100%);
-  gap: 0.25rem;
-  color: var(--color-text-secondary);
-  font-size: 0.75rem;
+  position: relative;
+  flex: 0 1 18rem;
+  min-width: 0;
+}
+
+.workspace-filters__search span {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
 }
 
 .workspace-filters__search input {
-  min-height: 2.5rem;
-  padding: 0.45rem 0.7rem;
-  border: 1px solid var(--color-border);
+  width: 100%;
+  height: var(--control-height);
+  padding: 0 0.75rem;
+  border: 1px solid var(--color-border-strong);
   border-radius: var(--radius-sm);
+  background: var(--color-bg);
   color: var(--color-text-primary);
+  font-size: 0.875rem;
+  transition: border-color var(--duration-fast);
 }
 
-@media (max-width: 640px) {
+.workspace-filters__search input::placeholder {
+  color: var(--color-text-tertiary);
+  opacity: 1;
+}
+
+.workspace-filters__search input:hover {
+  border-color: var(--color-border-hover);
+}
+
+.workspace-filters__search input:focus-visible {
+  border-color: var(--color-focus);
+  outline-offset: 0;
+}
+
+@media (max-width: 760px) {
   .workspace-filters {
     align-items: stretch;
-    flex-direction: column;
+    flex-direction: column-reverse;
   }
 
-  .workspace-filters__tabs {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+  .workspace-filters__search {
+    flex-basis: auto;
   }
 
-  .workspace-filters__tabs button {
-    justify-content: space-between;
+  .workspace-filters__search input {
+    height: 2.5rem;
   }
 }
 </style>

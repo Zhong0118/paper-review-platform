@@ -1,8 +1,11 @@
+from io import BytesIO
 from types import SimpleNamespace
 from uuid import UUID
 from pathlib import Path
 
 import pytest
+from pypdf import PdfReader, PdfWriter
+from pypdf.generic import DecodedStreamObject, NameObject
 from sqlalchemy import select
 
 from app.core.config import get_settings
@@ -24,6 +27,10 @@ from tests.test_file_lifecycle import prepare
     (pdf_bytes(image=True), 'REVIEW_REQUIRED', None),
 ])
 def test_real_pdf_detection(raw, expected, location):
+    _assert_detection(raw, expected, location)
+
+
+def _assert_detection(raw, expected, location):
     version = SimpleNamespace(title='匿名论文', abstract='', keywords=[])
     elig = SimpleNamespace(student_name='林知远', student_no='20260042', supervisor_name='赵文博')
     file = SimpleNamespace(original_filename='anonymous.pdf')
@@ -31,6 +38,49 @@ def test_real_pdf_detection(raw, expected, location):
     assert conclusion == expected
     if location:
         assert any(f['location'] == location for f in findings)
+
+
+@pytest.mark.parametrize('field, expected', [
+    ('bookmark', 'FAIL'), ('page_xmp', 'FAIL'), ('malformed_xmp', 'REVIEW_REQUIRED'),
+    ('loop', 'REVIEW_REQUIRED'), ('ordinary', 'PASS'),
+])
+def test_non_body_identity_checks(field, expected):
+    writer = PdfWriter(clone_from=PdfReader(BytesIO(pdf_bytes())))
+    parent = writer.add_outline_item('第一章', 0)
+    child = writer.add_outline_item('林知远' if field == 'bookmark' else '引言', 0, parent=parent)
+    if field == 'loop':
+        child.get_object()[NameObject('/Next')] = child
+    if field in ('page_xmp', 'malformed_xmp'):
+        stream = DecodedStreamObject()
+        stream.set_data(('<creator>赵文博</creator>' if field == 'page_xmp' else '<broken>').encode())
+        writer.pages[0][NameObject('/Metadata')] = writer._add_object(stream)
+    output = BytesIO()
+    writer.write(output)
+    _assert_detection(output.getvalue(), expected, 'metadata' if expected == 'FAIL' else None)
+
+
+@pytest.mark.parametrize('bookmark, xmp, expected', [
+    ('林\ufe0f知远', '摘要', 'FAIL'),
+    ('林\u180b知远', '摘要', 'FAIL'),
+    ('引言', '林\u180f知远', 'FAIL'),
+    ('引言', '林\ufe0f知远', 'FAIL'),
+    ('引言', '林\ufffd远', 'REVIEW_REQUIRED'),
+    ('第一\x00章', '摘要', 'REVIEW_REQUIRED'),
+    ('城市森林', '摘要', 'PASS'),
+])
+def test_independent_metadata_fields_are_safe_for_jsonb(bookmark, xmp, expected):
+    from app.modules.files.pdf import extract_pdf_pages
+    writer = PdfWriter(clone_from=PdfReader(BytesIO(pdf_bytes())))
+    writer.add_outline_item(bookmark, 0)
+    writer.add_outline_item('知远方法', 0)
+    stream = DecodedStreamObject()
+    stream.set_data(f'<creator>{xmp}</creator>'.encode())
+    writer.pages[0][NameObject('/Metadata')] = writer._add_object(stream)
+    output = BytesIO()
+    writer.write(output)
+    raw = output.getvalue()
+    assert '\x00' not in extract_pdf_pages(raw)['metadata']
+    _assert_detection(raw, expected, 'metadata' if expected == 'FAIL' else None)
 
 
 @pytest.mark.asyncio
@@ -117,9 +167,6 @@ def test_inline_image_requires_manual_review():
 
 
 def test_unknown_glyphs_require_manual_review():
-    from io import BytesIO
-    from pypdf import PdfReader, PdfWriter
-    from pypdf.generic import DecodedStreamObject, NameObject
     from app.modules.files.pdf import inspect_pdf
     writer = PdfWriter(clone_from=PdfReader(BytesIO(pdf_bytes())))
     content = DecodedStreamObject()

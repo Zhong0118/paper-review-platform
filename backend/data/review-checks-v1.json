@@ -1,21 +1,47 @@
 {
-  "version": "review-checks-v2",
-  "source": "项目规则：仅作待核查提示，不是学术质量标准；尚无确认的错词或不当用语词条。",
-  "entries": [],
+  "version": "review-checks-v4",
+  "source": "项目维护的评阅场景试用词表，取自自拟示例。按原文短语匹配，引用中的错词和人身评价不提示。另核对联系方式格式、重复长句和明确结论。覆盖有限，请结合上下文判断。",
+  "entries": [
+    {"category":"typo","code":"SUSPECTED_TYPO","pattern":"数据分折","suggestion":"数据分析"},
+    {"category":"typo","code":"SUSPECTED_TYPO","pattern":"进行了分折","suggestion":"进行了分析"},
+    {"category":"typo","code":"SUSPECTED_TYPO","pattern":"文献综诉","suggestion":"文献综述"},
+    {"category":"typo","code":"SUSPECTED_TYPO","pattern":"参考文献格试","suggestion":"参考文献格式"},
+    {"category":"typo","code":"SUSPECTED_TYPO","pattern":"概念混肴","suggestion":"概念混淆"},
+    {"category":"typo","code":"SUSPECTED_TYPO","pattern":"逻缉","suggestion":"逻辑"},
+    {"category":"typo","code":"SUSPECTED_TYPO","pattern":"论据充份","suggestion":"论据充分"},
+    {"category":"typo","code":"SUSPECTED_TYPO","pattern":"有待商确","suggestion":"有待商榷"},
+    {"category":"typo","code":"SUSPECTED_TYPO","pattern":"值得商确","suggestion":"值得商榷"},
+    {"category":"typo","code":"SUSPECTED_TYPO","pattern":"阐术","suggestion":"阐述"},
+    {"category":"typo","code":"SUSPECTED_TYPO","pattern":"进一部完善","suggestion":"进一步完善"},
+    {"category":"typo","code":"SUSPECTED_TYPO","pattern":"进一部说明","suggestion":"进一步说明"},
+    {"category":"typo","code":"SUSPECTED_TYPO","pattern":"必需指出","suggestion":"必须指出"},
+    {"category":"typo","code":"SUSPECTED_TYPO","pattern":"再接再励","suggestion":"再接再厉"},
+    {"category":"typo","code":"SUSPECTED_TYPO","pattern":"一慨而论","suggestion":"一概而论"},
+    {"category":"typo","code":"SUSPECTED_TYPO","pattern":"相形见拙","suggestion":"相形见绌"},
+    {"category":"wording","code":"INAPPROPRIATE_WORDING","pattern":"作者是个外行","suggestion":"请指出具体概念或方法问题，避免评价作者本人。"},
+    {"category":"wording","code":"INAPPROPRIATE_WORDING","pattern":"作者毫无常识","suggestion":"请说明涉及的基础概念和依据。"},
+    {"category":"wording","code":"INAPPROPRIATE_WORDING","pattern":"作者不配毕业","suggestion":"请对照评审标准说明论文尚未达到的要求。"},
+    {"category":"wording","code":"INAPPROPRIATE_WORDING","pattern":"垃圾论文","suggestion":"请描述论文的实质问题及改进建议。","exceptions":["不是垃圾论文","并非垃圾论文"]},
+    {"category":"wording","code":"INAPPROPRIATE_WORDING","pattern":"写得一塌糊涂","suggestion":"请具体指出结构、论证或表达上的问题。"},
+    {"category":"contact","code":"PRIVATE_CONTACT_REQUEST","pattern":"加我微信","suggestion":"请通过平台反馈意见，避免私下联系。"},
+    {"category":"contact","code":"PRIVATE_CONTACT_REQUEST","pattern":"加我的微信","suggestion":"请通过平台反馈意见，避免私下联系。"},
+    {"category":"contact","code":"PRIVATE_CONTACT_REQUEST","pattern":"私下联系我","suggestion":"请通过平台反馈意见，避免私下联系。"},
+    {"category":"contact","code":"PRIVATE_CONTACT_REQUEST","pattern":"发到我的邮箱","suggestion":"请勿要求作者向个人邮箱发送材料。"},
+    {"category":"contact","code":"PRIVATE_CONTACT_REQUEST","pattern":"联系我本人","suggestion":"请通过平台反馈意见，避免私下联系。"}
+  ],
   "conclusions": {
     "建议通过": "PASS",
+    "同意通过": "PASS",
+    "通过": "PASS",
     "不通过": "FAIL",
+    "建议不通过": "FAIL",
     "建议修改": "REVISION_REQUIRED",
+    "建议修改后通过": "REVISION_REQUIRED",
     "修改后通过": "REVISION_REQUIRED"
   },
   "similarity": {
-    "version": "own-history-v1",
-    "templates": [
-      "建议通过",
-      "建议修改",
-      "不通过",
-      "修改后通过"
-    ],
-    "source": "仅排除现有评审结论固定标签；不推定学术评语为模板。"
+    "version": "own-history-v2",
+    "templates": ["建议通过", "建议修改", "不通过", "修改后通过"],
+    "source": "仅排除原有评审结论固定标签，不推定学术评语为模板。"
   }
 }

@@ -1,11 +1,15 @@
 import pytest
 from httpx import ASGITransport, AsyncClient
-from sqlalchemy import text
+from sqlalchemy import event, text
 from sqlalchemy.exc import DBAPIError
 
 from app.db.rls_context import bind_candidate_identity, verified_access_claims
 from scripts.acceptance_server import acceptance_environment
 from tests.helpers import login, auth
+
+
+def assignment(thesis, expert):
+    return {'expert_id': expert['id'], 'expected_thesis_version': thesis['version'], 'expected_expert_version': expert['version']}
 
 
 @pytest.mark.asyncio
@@ -74,7 +78,7 @@ async def test_create_expert_replay_version_and_direct_assignment_gate():
             assert (await client.post(f'/api/v1/school-review/theses/{tid}:confirm-dispatch',
                                      headers=auth(school),json={'version':thesis['version']})).status_code == 200
             assign_url = f'/api/v1/platform-review/theses/{tid}:assign'
-            assert (await client.post(assign_url,headers=auth(platform),json={'expert_id':item['id']})).status_code == 404
+            assert (await client.post(assign_url,headers=auth(platform),json=assignment(thesis, item))).status_code == 404
             url=f"/api/v1/platform-review/experts/{item['id']}"
             approved = await client.post(url+':review-qualification',headers=auth(platform),
                                         json={'version':1,'status':'APPROVED','reason':'已核验'})
@@ -84,11 +88,11 @@ async def test_create_expert_replay_version_and_direct_assignment_gate():
             paused = await client.post(url+':set-service-status',headers=auth(platform),
                                       json={'version':2,'status':'UNAVAILABLE','reason':'暂停'})
             assert paused.status_code == 200
-            assert (await client.post(assign_url,headers=auth(platform),json={'expert_id':item['id']})).status_code == 404
+            assert (await client.post(assign_url,headers=auth(platform),json=assignment(thesis, paused.json()['data']))).status_code == 404
             resumed = await client.post(url+':set-service-status',headers=auth(platform),
                                        json={'version':3,'status':'AVAILABLE','reason':'恢复'})
             assert resumed.status_code == 200
-            assert (await client.post(assign_url,headers=auth(platform),json={'expert_id':item['id']})).status_code == 200
+            assert (await client.post(assign_url,headers=auth(platform),json=assignment(thesis, resumed.json()['data']))).status_code == 200
 
 
 @pytest.mark.asyncio
@@ -160,7 +164,7 @@ async def test_terminate_cancels_invited_task_under_rls(accept_first):
             school = await login(client, 'school.wang', runtime.seed_password)
             reviewer = await login(client, 'expert.zhou', runtime.seed_password)
             assigned = await client.post(f"/api/v1/platform-review/theses/{thesis['id']}:assign",
-                                         headers=auth(platform), json={'expert_id': expert['id']})
+                                         headers=auth(platform), json=assignment(thesis, expert))
             assert assigned.status_code == 200, assigned.text
             task_id = assigned.json()['data']['task']['id']
             if accept_first:
@@ -188,7 +192,7 @@ async def test_school_task_cancel_policy_rejects_other_updates():
             platform, thesis, expert = await dispatch_fixture(client, runtime)
             school = await login(client, 'school.wang', runtime.seed_password)
             assigned = await client.post(f"/api/v1/platform-review/theses/{thesis['id']}:assign",
-                                         headers=auth(platform), json={'expert_id': expert['id']})
+                                         headers=auth(platform), json=assignment(thesis, expert))
             assert assigned.status_code == 200, assigned.text
             task_id = UUID(assigned.json()['data']['task']['id'])
             experts = (await client.get('/api/v1/platform-review/experts', headers=auth(platform))).json()['data']
@@ -297,9 +301,58 @@ async def test_updated_expert_gates_direct_assignment_and_preserves_invalid_inpu
                 assert len(result.json()['data']['conflicts'])==1
             assert result.status_code == 200
             assert result.json()['data']['version']==2
+            if change in ('school', 'supervisor'):
+                candidates = await client.get('/api/v1/platform-review/dispatch-candidates',
+                                              headers=auth(platform), params={'thesis_id': thesis['id']})
+                assert candidates.status_code == 200
+                assert [row['expert_id'] for row in candidates.json()['data'] if row['avoided']] == [expert['id']]
             blocked=await client.post(f"/api/v1/platform-review/theses/{thesis['id']}:assign",
-                                      headers=auth(platform),json={'expert_id':expert['id']})
+                                      headers=auth(platform),json=assignment(thesis, result.json()['data']))
             assert blocked.status_code in (404,409)
+
+
+@pytest.mark.asyncio
+async def test_candidate_reads_do_not_grow_with_expert_count(client, seed, db_session, test_engine):
+    from tests.helpers import ready_thesis
+
+    platform = await login(client, 'platform.chen', seed.password)
+    _, school, thesis = await ready_thesis(client, seed)
+    sent = await client.post(f"/api/v1/school-review/theses/{thesis['id']}:confirm-dispatch",
+                             headers=auth(school), json={'version': thesis['version']})
+    assert sent.status_code == 200
+
+    async def candidates_with_reads():
+        reads = 0
+
+        def count_reads(conn, cursor, sql, params, context, many):
+            nonlocal reads
+            if sql.lstrip().upper().startswith('SELECT'):
+                reads += 1
+
+        event.listen(test_engine.sync_engine, 'before_cursor_execute', count_reads)
+        try:
+            response = await client.get('/api/v1/platform-review/dispatch-candidates',
+                                        headers=auth(platform), params={'thesis_id': thesis['id']})
+        finally:
+            event.remove(test_engine.sync_engine, 'before_cursor_execute', count_reads)
+        assert response.status_code == 200
+        return response.json()['data'], reads
+
+    await db_session.execute(text("UPDATE users SET status='DISABLED' WHERE username='expert.qian'"))
+    single, single_reads = await candidates_with_reads()
+    assert [row['username'] for row in single] == ['expert.zhou']
+    await db_session.execute(text("UPDATE users SET status='ACTIVE' WHERE username='expert.qian'"))
+    created = await client.post('/api/v1/platform-review/experts', headers=auth(platform, idempotency='new-expert'),
+                                json=dict(username='expert.zhao', display_name='赵文博教授',
+                                          initial_password='Synthetic-Expert-Only', unit='测试大学',
+                                          title='教授', discipline_codes=['0812']))
+    assert created.status_code == 201
+    multiple, multiple_reads = await candidates_with_reads()
+    assert multiple[0] == single[0]
+    assert {row['username']: row['avoided'] for row in multiple} == {
+        'expert.zhou': False, 'expert.qian': False, 'expert.zhao': True,
+    }
+    assert multiple_reads == single_reads
 
 
 @pytest.mark.asyncio
@@ -329,7 +382,7 @@ async def test_invalid_expert_identity_excluded_from_candidates_and_assign(inval
             assert candidates.status_code==200
             assert expert['id'] not in [x['expert_id'] for x in candidates.json()['data']]
             blocked=await client.post(f"/api/v1/platform-review/theses/{thesis['id']}:assign",
-                                      headers=auth(platform),json={'expert_id':expert['id']})
+                                      headers=auth(platform),json=assignment(thesis, expert))
             assert blocked.status_code==404
 
 
@@ -370,7 +423,7 @@ async def test_expert_configuration_and_assignment_serialize(monkeypatch,config_
                     'version':1,'items':[{'kind':'TENANT_ID','value':school['user']['tenant_id']}]})
             async def assign():
                 return await client.post(f"/api/v1/platform-review/theses/{thesis['id']}:assign",
-                                         headers=auth(platform),json={'expert_id':expert['id']})
+                                         headers=auth(platform),json=assignment(thesis, expert))
             first=asyncio.create_task(configure() if config_first else assign())
             second=None
             try:
@@ -391,8 +444,10 @@ async def test_expert_configuration_and_assignment_serialize(monkeypatch,config_
             assert len(results)==2 and all(not isinstance(r,Exception) for r in results)
             configured,assigned=results if config_first else results[::-1]
             assert configured.status_code==200
-            expected = (404 if operation=='status' else 409) if config_first else 200
-            assert assigned.status_code == expected
+            if config_first:
+                assert assigned.status_code == 409 and assigned.json()['code'] == 'VERSION_CONFLICT'
+            else:
+                assert assigned.status_code == 200
             async with runtime.session_factory() as session:
                 await bind_candidate_identity(session,verified_access_claims(platform['access_token']))
                 count=await session.scalar(text("SELECT count(*) FROM expert_tasks WHERE thesis_id=:id AND status='INVITED'"),{'id':thesis['id']})

@@ -29,7 +29,7 @@ defineProps<{
 
 .page-header__eyebrow {
   margin: 0 0 0.375rem;
-  color: #5b6b7a;
+  color: var(--color-text-secondary);
   font-family: var(--font-data);
   font-size: 0.6875rem;
   font-weight: 700;
@@ -39,7 +39,7 @@ defineProps<{
 
 h1 {
   margin: 0;
-  color: #1f2d3a;
+  color: var(--color-text-primary);
   font-family: var(--font-display);
   font-size: clamp(1.5rem, 2vw, 2rem);
   font-weight: 650;
@@ -49,7 +49,7 @@ h1 {
 .page-header__description {
   max-width: 52rem;
   margin: 0.5rem 0 0;
-  color: #64717d;
+  color: var(--color-text-secondary);
   line-height: 1.65;
 }
 

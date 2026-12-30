@@ -13,7 +13,7 @@ def main():
         worker.parent.mkdir(parents=True)
         copyfile(backend / 'app/modules/files/transform_worker.py', worker)
         copyfile(backend / 'pdf-worker/Dockerfile', context / 'Dockerfile')
-        subprocess.run(['docker', 'build', '--pull=false', '-t', 'paper-review-pdf-worker:6.19.0', str(context)], check=True)
+        subprocess.run(['docker', 'build', '--pull=false', '-t', 'paper-review-pdf-worker:6.19.0-r133', str(context)], check=True)
 
 
 if __name__ == '__main__':

@@ -30,23 +30,19 @@ vite="$repo_root/frontend/node_modules/.bin/vite"
 database_target="$($python - <<'PY'
 import sys
 from pathlib import Path
-from urllib.parse import urlparse
 
 sys.path.insert(0, str(Path.cwd() / "backend"))
 
 from app.core.config import get_settings
+from scripts.local_test_db import checked_test_url
+from sqlalchemy.engine import make_url
 
-settings = get_settings()
-parsed = urlparse(settings.database_url)
-for label in ("migration_database_url", "business_database_url", "auth_database_url"):
-    value = getattr(settings, label)
-    if value is None:
-        continue
-    target = urlparse(value)
-    if (target.hostname not in {"127.0.0.1", "localhost"} or target.port != 5433
-            or target.path != "/paper_review_test" or not target.scheme.startswith("postgresql")):
-        raise SystemExit(f"[check] unsafe {label}; expected local 5433/paper_review_test")
-print(f"{parsed.hostname}:{parsed.port}/paper_review_test")
+try:
+    target = make_url(checked_test_url(get_settings()))
+except ValueError as error:
+    print(f"[check] unsafe database target. Expected 127.0.0.1:5433/paper_review_test; {error}", file=sys.stderr)
+    raise SystemExit(2) from None
+print(f"{target.host}:{target.port}/{target.database}")
 PY
 )"
 

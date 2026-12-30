@@ -23,3 +23,25 @@ describe('AppHeader demo role switch', () => {
     expect(router.currentRoute.value.path).toBe('/login')
   })
 })
+
+it('honors editor navigation guards before logging out and removes the session on exit', async () => {
+  const pinia = createPinia()
+  const auth = useAuthStore(pinia)
+  auth.setSession('access', { id: 'expert', role: 'expert', displayName: '测试专家' })
+  const router = createRouter({ history: createMemoryHistory(), routes: [
+    { path: '/expert/review', component: { template: '<div />' } },
+    { path: '/login', component: { template: '<div />' } },
+  ] })
+  await router.push('/expert/review')
+  const unblock = router.beforeEach(() => false)
+  const wrapper = mount(AppHeader, { props: { demoMode: false }, global: { plugins: [pinia, router] } })
+  const button = wrapper.get('[data-action="logout"]')
+  await button.trigger('click')
+  await flushPromises()
+  expect(auth.accessToken).toBe('access')
+  unblock()
+  await button.trigger('click')
+  await flushPromises()
+  expect(router.currentRoute.value.path).toBe('/login')
+  expect(sessionStorage.getItem('pr.user')).toBeNull()
+})

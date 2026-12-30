@@ -27,6 +27,82 @@ def row(username='expert.zhou', **changes):
             'source_url': 'https://example.edu.cn/profile', 'source_note': '人工核对的虚构验收资料', **changes}
 
 
+def test_profile_alerts_dont_confuse_negative_with_unknown_or_early_reminders():
+    from datetime import datetime, timedelta, timezone
+    from app.modules.expert.models import Expert
+    from app.modules.expert.service import profile_alerts
+    now = datetime.now(timezone.utc)
+    expert = Expert(unit='测试大学', title='教授', province_name='北京市', doctoral_supervisor=False,
+                    masters_supervisor=None, research_directions=['人工智能'], keywords=['智能检索'],
+                    source_note='人工核对', source_checked_at=now - timedelta(days=365))
+    assert profile_alerts(expert, now) == ['MASTERS', 'STALE']
+    expert.source_checked_at += timedelta(seconds=1)
+    assert profile_alerts(expert, now) == ['MASTERS']
+    expert.masters_supervisor = False
+    expert.source_checked_at = None
+    assert profile_alerts(expert, now) == ['UNCHECKED']
+
+
+@pytest.mark.asyncio
+async def test_secondary_discipline_ownership_confirmation_and_import():
+    from tests.test_rule_snapshot_migration import migrate
+    async with acceptance_environment('empty') as runtime:
+        async with AsyncClient(transport=ASGITransport(app=runtime.app), base_url='http://test') as client:
+            actor = await login(client, 'platform.chen', runtime.seed_password)
+            headers = auth(actor)
+            url = BASE + '/experts'
+
+            async def search(**query):
+                result = await client.get(url, params=query, headers=headers)
+                assert result.status_code == 200, result.text
+                return result.json()['data']
+
+            unchecked = await search(profile_status='unchecked')
+            assert unchecked and all(e['secondary_disciplines'] == [] and 'UNCHECKED' in e['profile_alerts']
+                                     for e in unchecked)
+            secondary = {'discipline_code':'0812', 'name':'智能 检索'}
+            fields = {'unit':'测试大学', 'title':'教授', 'discipline_codes':['0811','0812']}
+            created = await client.post(url, headers=auth(actor, 'secondary-create'), json={
+                **fields, 'username':'test.secondary', 'display_name':'测试专家', 'initial_password':runtime.seed_password,
+                'secondary_disciplines':[secondary, {**secondary, 'name':' 智能  检索 '}],
+            })
+            assert created.status_code == 201, created.text
+            entry = created.json()['data']
+            assert entry['secondary_disciplines'] == [secondary]
+            query = {'secondary_discipline':'智能  检索'}
+            assert await search(**query, discipline_code='0811') == []
+            assert await search(**query, discipline_code='0812', profile_status='missing') == [entry]
+            assert await search(**query, profile_status='unchecked') == []
+            assert await search(**query, profile_status='stale') == []
+            path = url + '/' + entry['id']
+            patch = {**fields, 'version':entry['version']}
+            assert (await client.patch(path, headers=headers, json={**patch,'discipline_codes':['0811']})).status_code == 422
+            saved = (await client.patch(path, headers=headers, json=patch)).json()['data']
+            assert saved['source_checked_at'] == entry['source_checked_at']
+            assert saved['secondary_disciplines'] == [secondary]
+            confirm = {**fields, 'version':saved['version'], 'confirm_profile':True}
+            confirmed = (await client.patch(path, headers=headers, json=confirm)).json()['data']
+            assert confirmed['source_checked_at'] > saved['source_checked_at']
+            assert (await client.patch(path, headers=headers, json=confirm)).status_code == 409
+            denied = await preview(client, actor, row('test.secondary', discipline_codes='0811'))
+            assert '二级学科' in denied['errors'][0]['message']
+            assert (await apply(client, actor, denied, 'deny-secondary')).status_code == 409
+            good = await preview(client, actor, row('test.secondary'))
+            assert (await apply(client, actor, good)).status_code == 200
+            updated, = await search(**query)
+            assert updated['secondary_disciplines'] == [secondary] and updated['profile_alerts'] == []
+            assert updated['qualification_status'] == 'PENDING'
+            edit = {**fields, 'version':updated['version'], 'discipline_codes':['0812']}
+            invalid = {**edit, 'secondary_disciplines':[{**secondary, 'discipline_code':'0811'}]}
+            assert (await client.patch(path, headers=headers, json=invalid)).status_code == 422
+            replacement = [{**secondary, 'name':'数据科学'}]
+            saved = await client.patch(path, headers=headers, json={**edit, 'secondary_disciplines':replacement})
+            assert saved.status_code == 200 and saved.json()['data']['secondary_disciplines'] == replacement
+            assert await search(**query) == []
+            refused = migrate(runtime.schema, 'downgrade', '0036_dispatch_matching')
+            assert refused.returncode != 0 and 'would discard secondary disciplines' in refused.stderr
+
+
 @pytest.mark.asyncio
 async def test_profile_fields_tristate_filters_and_role_boundaries():
     async with acceptance_environment('empty') as runtime:

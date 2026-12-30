@@ -1,23 +1,31 @@
+import hmac
 import json
+from base64 import urlsafe_b64encode
 from hashlib import sha256
 
 from sqlalchemy import func, insert, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.config import get_settings
 from app.core.exceptions import AppError
 from app.modules.audit.models import AuditEvent, IdempotencyKey
 from app.modules.auth.deps import CurrentUser
 
 
-def request_digest(route: str, payload: dict) -> str:
+def request_digest(route: str, payload: dict, *, legacy: bool = False) -> str:
     raw = json.dumps(
         {"route": route, "payload": payload},
         sort_keys=True,
         separators=(",", ":"),
         ensure_ascii=False,
         default=str,
-    )
-    return sha256(raw.encode()).hexdigest()
+    ).encode()
+    # The first school administrator is nested in a tenant creation request.
+    reviewer = payload.get("reviewer")
+    if not legacy and ("password" in payload or (isinstance(reviewer, dict) and "password" in reviewer)):
+        digest = hmac.digest(get_settings().jwt_secret.encode(), b"account-idempotency:v1\0" + raw, "sha256")
+        return "h1:" + urlsafe_b64encode(digest).decode("ascii")
+    return sha256(raw).hexdigest()
 
 
 async def replay(
@@ -51,7 +59,8 @@ async def replay(
     ).scalar_one_or_none()
     if existing is None:
         return None
-    if existing.route != route or existing.request_hash != request_digest(route, payload):
+    expected = request_digest(route, payload, legacy=not existing.request_hash.startswith("h1:"))
+    if existing.route != route or not hmac.compare_digest(existing.request_hash, expected):
         raise AppError("IDEMPOTENCY_CONFLICT", 409, "同一幂等键用于不同请求")
     return existing.response_body
 

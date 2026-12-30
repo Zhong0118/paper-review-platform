@@ -8,7 +8,6 @@ import os
 import secrets
 import subprocess
 import sys
-from urllib.parse import urlparse, urlunparse
 
 import pytest
 import pytest_asyncio
@@ -22,18 +21,15 @@ from app.db.session import get_auth_session, get_session
 from app.db import models as _models  # noqa: F401
 from app.main import create_app
 from app.seed import seed_database
-
-TEST_DB_NAME = "paper_review_test"
+from scripts.local_test_db import TEST_DB_NAME, checked_test_url, validate_role_urls
 
 
 def _admin_url() -> str:
-    parsed = urlparse(get_settings().database_url)
-    return urlunparse(parsed._replace(path="/postgres"))
+    return make_url(_test_url()).set(database="postgres").render_as_string(hide_password=False)
 
 
 def _test_url() -> str:
-    parsed = urlparse(get_settings().database_url)
-    return urlunparse(parsed._replace(path=f"/{TEST_DB_NAME}"))
+    return checked_test_url(get_settings())
 
 
 def _ensure_test_database() -> None:
@@ -50,6 +46,7 @@ def _ensure_test_database() -> None:
 
 def upgrade_test_schema(revision: str, schema: str, migration_url: str,
                         business_url: str | None = None, auth_url: str | None = None) -> None:
+    validate_role_urls(migration_url, business_url, auth_url)
     migration_env = {**os.environ, "DATABASE_URL": _test_url(),
                      "MIGRATION_DATABASE_URL": migration_url,
                      "PGOPTIONS": f"-c search_path={schema}"}
@@ -70,6 +67,7 @@ def migrated_test_schema(revision="head", *, migration_url=None, schema_owner=No
                          cleanup_guard: Callable[[str], None] | None = None):
     # Every run gets its own migrated schema in the dedicated test database.
     # Existing local test data is neither stamped nor dropped.
+    validate_role_urls(migration_url)
     _ensure_test_database()
     schema = "test_" + uuid4().hex
     engine = create_engine(_test_url().replace("+asyncpg", "+psycopg"))
@@ -78,6 +76,8 @@ def migrated_test_schema(revision="head", *, migration_url=None, schema_owner=No
         conn.execute(text(f'CREATE SCHEMA "{schema}"{owner_clause}'))
     try:
         upgrade_test_schema(revision, schema, migration_url or _test_url())
+        # Hand off a genuinely offline database to maintenance tests.
+        engine.dispose()
         yield schema
     finally:
         try:
@@ -108,9 +108,6 @@ def isolated_runtime_roles(revision="head", *, cleanup_guard: Callable[[str], No
                            strict_cleanup: bool = False):
     """Create three real logins for one schema in paper_review_test."""
     base_url = make_url(_test_url())
-    if (base_url.host not in {"127.0.0.1", "localhost"} or base_url.port != 5433
-            or base_url.database != TEST_DB_NAME):
-        raise ValueError("runtime role tests require local 5433/paper_review_test")
     _ensure_test_database()
     prefix = "rls_" + uuid4().hex[:16]
     names = {kind: f"{prefix}_{kind}" for kind in ("owner", "business", "auth")}
@@ -141,8 +138,13 @@ def isolated_runtime_roles(revision="head", *, cleanup_guard: Callable[[str], No
                     f'GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA "{schema}" '
                     f'TO "{names["business"]}"'
                 ))
+                # The readiness probe reads the version. Only the migration role may change it.
+                conn.execute(text(
+                    f'REVOKE INSERT, UPDATE, DELETE ON "{schema}".alembic_version FROM "{names["business"]}"'
+                ))
             if revision != "0010_auth_version":
                 upgrade_test_schema(revision, schema, urls["owner"], urls["business"], urls["auth"])
+            admin.dispose()
             yield RuntimeRoles(schema, names["owner"], names["business"], names["auth"],
                                urls["owner"], urls["business"], urls["auth"])
     finally:

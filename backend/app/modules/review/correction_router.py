@@ -6,7 +6,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.response import ok
 from app.db.session import get_session
 from app.modules.auth.deps import CurrentUser, require_roles
-from app.modules.review.service import ReviewPayload, CheckAck
+from app.modules.review.service import ReviewDraftPayload, ReviewPayload, CheckAck
 from app.modules.review import correction_service as service
 
 router = APIRouter(prefix='/api/v1', tags=['review-corrections'])
@@ -43,10 +43,11 @@ class SchoolBody(ReasonBody):
 
 
 class DraftBody(VersionBody):
+    payload: ReviewDraftPayload
+
+
+class CorrectionSubmission(VersionBody):
     payload: ReviewPayload
-
-
-class CorrectionSubmission(DraftBody):
     check_ack: CheckAck | None = None
 
 
@@ -84,9 +85,9 @@ async def platform_list(request: Request,
 
 
 @router.get('/school-review/corrections')
-async def school_list(request: Request,
+async def school_list(request: Request, thesis_id: UUID | None = None,
     current: CurrentUser = Depends(require_roles('school_reviewer')), session: AsyncSession = Depends(get_session)):
-    return ok(await service.list_requests(session, current), request_id=request.state.request_id)
+    return ok(await service.list_requests(session, current, thesis_id=thesis_id), request_id=request.state.request_id)
 
 
 async def execute(action, target, body, request, current, session, key):

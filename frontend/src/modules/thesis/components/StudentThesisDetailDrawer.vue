@@ -1,10 +1,12 @@
 <script setup lang="ts">
 import { nextTick, onMounted, ref } from 'vue'
+import { Close } from '@element-plus/icons-vue'
 
 import StatusTag from '@/components/app/StatusTag.vue'
+import MaterialCheckHistory from './MaterialCheckHistory.vue'
 import type { StudentAction, StudentThesisDetail, SubmissionSource } from '@/demo/types'
 
-defineProps<{ thesis: StudentThesisDetail }>()
+defineProps<{ thesis: StudentThesisDetail; live?: boolean }>()
 const emit = defineEmits<{ close: []; action: [action: StudentAction] }>()
 const drawer = ref<HTMLElement>()
 const closeButton = ref<HTMLButtonElement>()
@@ -19,9 +21,11 @@ function filePurposeLabel(purpose: StudentThesisDetail['files'][number]['purpose
   return purpose === 'SCHOOL_ARCHIVE' ? '原始版' : '匿名版'
 }
 
-function fileSize(size: number) {
-  if (size === 0) return '大小待校验'
-  return `${(size / 1024 / 1024).toFixed(2)} MB`
+const fileStatus = {
+  VALID: '已上传',
+  REVIEW_REQUIRED: '需人工核验',
+  PENDING: '待校验',
+  INVALID: '文件校验未通过',
 }
 
 function handleKeydown(event: KeyboardEvent) {
@@ -76,14 +80,15 @@ onMounted(() => {
           data-action="close-detail"
           @click="emit('close')"
         >
-          ×
+          <Close aria-hidden="true" />
         </button>
       </header>
 
       <dl class="thesis-drawer__facts">
         <div>
           <dt>当前状态</dt>
-          <dd><StatusTag :status="thesis.stage" /></dd>
+          <dd v-if="thesis.publication?.correctionPending">更正处理中，第 {{ thesis.publication.number }} 版仍有效</dd>
+          <dd v-else><StatusTag :status="thesis.stage" /></dd>
         </div>
         <div>
           <dt>送审批次</dt>
@@ -100,9 +105,11 @@ onMounted(() => {
       </dl>
 
       <section v-if="thesis.publicReason" class="thesis-drawer__reason">
-        <h3>学校公开说明</h3>
+        <h3>流程说明</h3>
         <p>{{ thesis.publicReason }}</p>
       </section>
+
+      <MaterialCheckHistory v-if="live" :thesis-id="thesis.id" />
 
       <section>
         <h3>材料文件</h3>
@@ -110,7 +117,10 @@ onMounted(() => {
           <li v-for="file in thesis.files" :key="file.id">
             <strong>{{ filePurposeLabel(file.purpose) }}</strong>
             <span>{{ file.name }}</span>
-            <small>{{ fileSize(file.size) }} · {{ file.validationStatus }}</small>
+            <small>
+              <template v-if="file.size > 0">{{ (file.size / 1024 / 1024).toFixed(2) }} MB · </template>
+              {{ fileStatus[file.validationStatus] }}
+            </small>
           </li>
         </ul>
         <p v-else class="thesis-drawer__empty">暂无可展示的文件元数据。</p>
@@ -130,6 +140,7 @@ onMounted(() => {
       <footer>
         <button
           v-if="thesis.allowedActions.includes('EDIT_THESIS')"
+          class="is-primary"
           type="button"
           data-action="edit-thesis"
           @click="emit('action', 'EDIT_THESIS')"
@@ -163,6 +174,7 @@ onMounted(() => {
         </button>
         <button
           v-if="thesis.allowedActions.includes('VIEW_RESULT')"
+          class="is-primary"
           type="button"
           data-action="view-result"
           @click="emit('action', 'VIEW_RESULT')"
@@ -181,7 +193,7 @@ onMounted(() => {
   inset: 0;
   display: flex;
   justify-content: end;
-  background: color-mix(in srgb, var(--color-primary-active) 42%, transparent);
+  background: var(--color-overlay);
 }
 
 .thesis-drawer {
@@ -190,10 +202,13 @@ onMounted(() => {
   height: 100%;
   align-content: start;
   gap: 1.25rem;
+  grid-template-columns: minmax(0, 1fr);
   overflow-y: auto;
-  padding: 1.25rem;
+  padding: 1.25rem 1.5rem 0;
   background: var(--color-bg);
-  box-shadow: var(--shadow-md);
+  box-shadow: var(--shadow-lg);
+  color: var(--color-text-body);
+  font-size: 0.875rem;
 }
 
 .thesis-drawer > header {
@@ -202,137 +217,136 @@ onMounted(() => {
   align-items: start;
   justify-content: space-between;
   padding-bottom: 1rem;
-  border-bottom: 2px solid var(--color-blind-rail);
+  border-bottom: 1px solid var(--color-border);
 }
 
-.thesis-drawer header span,
-.thesis-drawer time,
-.thesis-drawer small {
+.thesis-drawer header span {
   color: var(--color-text-secondary);
-  font-family: var(--font-data);
-  font-size: 0.6875rem;
-}
-
-.thesis-drawer h2,
-.thesis-drawer h3 {
-  font-family: var(--font-display);
+  font-size: 0.8125rem;
 }
 
 .thesis-drawer h2 {
   margin: 0.25rem 0 0;
+  color: var(--color-text-strong);
+  font-family: var(--font-display);
   font-size: 1.25rem;
+  font-weight: 600;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
 }
 
 .thesis-drawer h3 {
-  margin: 0 0 0.625rem;
-  font-size: 0.9375rem;
+  margin: 0 0 0.5rem;
+  color: var(--color-text-strong);
+  font-size: 1rem;
+  font-weight: 600;
 }
 
 .thesis-drawer header button {
-  border: 0;
-  background: transparent;
+  display: grid;
+  width: 2.5rem;
+  height: 2.5rem;
+  flex: none;
+  place-items: center;
+  border-radius: var(--radius-sm);
   color: var(--color-text-secondary);
   cursor: pointer;
-  font-size: 1.5rem;
+  transition: background-color var(--duration-fast);
 }
+.thesis-drawer header button:hover { background: var(--color-surface-hover); color: var(--color-text-strong); }
+.thesis-drawer header svg { width: 1.125rem; height: 1.125rem; }
 
 .thesis-drawer__facts {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 0.75rem;
+  gap: 0.75rem 1.5rem;
   margin: 0;
 }
-
-.thesis-drawer__facts div {
-  padding: 0.75rem;
-  border: 1px solid var(--color-border);
-}
-
-.thesis-drawer dt {
-  color: var(--color-text-secondary);
-  font-size: 0.6875rem;
-}
-
+.thesis-drawer dt { color: var(--color-text-secondary); font-size: 0.8125rem; }
 .thesis-drawer dd {
-  margin: 0.25rem 0 0;
+  margin: 0.125rem 0 0;
   color: var(--color-text-primary);
-  font-size: 0.8125rem;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
 }
 
 .thesis-drawer__files,
 .thesis-drawer__timeline {
-  display: grid;
-  gap: 0.5rem;
-  padding: 0;
   margin: 0;
+  padding: 0;
   list-style: none;
 }
-
 .thesis-drawer__files li,
 .thesis-drawer__timeline li {
   display: grid;
-  gap: 0.2rem;
-  padding: 0.75rem;
-  border-left: 3px solid var(--color-primary);
-  background: var(--color-primary-50);
+  gap: 0.125rem 0.75rem;
+  padding: 0.625rem 0;
+  border-top: 1px solid var(--color-border-subtle);
 }
-
+.thesis-drawer__files li { grid-template-columns: 4rem minmax(0, 1fr); }
+.thesis-drawer__files strong { color: var(--color-text-secondary); font-weight: 400; }
+.thesis-drawer__files small { grid-column: 2; }
 .thesis-drawer__files span,
-.thesis-drawer__timeline p {
-  overflow-wrap: anywhere;
-  color: var(--color-text-primary);
-  font-size: 0.8125rem;
-}
+.thesis-drawer__timeline p { color: var(--color-text-primary); overflow-wrap: anywhere; }
+.thesis-drawer__timeline li { grid-template-columns: 9.5rem minmax(0, 1fr); }
+.thesis-drawer__timeline p { white-space: pre-line; }
+.thesis-drawer time,
+.thesis-drawer small { color: var(--color-text-secondary); font-size: 0.8125rem; font-variant-numeric: tabular-nums; }
 
 .thesis-drawer__timeline p,
-.thesis-drawer__empty {
-  margin: 0;
-}
+.thesis-drawer__empty { margin: 0; line-height: 1.6; }
+.thesis-drawer__empty { color: var(--color-text-secondary); }
 
 .thesis-drawer__reason {
-  padding: 0.875rem;
-  border-left: 3px solid var(--color-warning);
-  background: var(--color-fill);
+  padding: 0.75rem 1rem;
+  border: 1px solid var(--color-status-warning-border);
+  border-radius: var(--radius-sm);
+  background: var(--color-status-warning-bg);
 }
-
+.thesis-drawer__reason h3 { margin-bottom: 0.25rem; font-size: 0.875rem; }
 .thesis-drawer__reason p {
   margin: 0;
-  color: var(--color-text-primary);
-  font-size: 0.8125rem;
+  color: var(--color-text-strong);
   line-height: 1.65;
-}
-
-.thesis-drawer__empty {
-  color: var(--color-text-secondary);
-  font-size: 0.8125rem;
+  overflow-wrap: anywhere;
+  white-space: pre-line;
 }
 
 .thesis-drawer > footer {
+  position: sticky;
+  bottom: 0;
   display: flex;
   flex-wrap: wrap;
   gap: 0.5rem;
-  padding-top: 1rem;
+  margin-inline: -1.5rem;
+  padding: 0.75rem 1.5rem;
   border-top: 1px solid var(--color-border);
+  background: var(--color-bg);
 }
+.thesis-drawer > footer:empty { padding: 0.5rem; border: 0; }
 
 .thesis-drawer footer button {
   min-height: 2.5rem;
-  padding: 0.5rem 0.75rem;
-  border: 1px solid var(--color-primary);
+  padding: 0 1rem;
+  border: 1px solid var(--color-border-strong);
   border-radius: var(--radius-sm);
   background: var(--color-bg);
   color: var(--color-primary);
+  font-weight: 550;
   cursor: pointer;
+  transition: border-color var(--duration-fast), background-color var(--duration-fast);
 }
-
-.thesis-drawer footer button.is-danger {
-  border-color: var(--color-danger);
-  color: var(--color-danger);
-}
+.thesis-drawer footer button:hover { border-color: var(--color-border-hover); background: var(--color-surface-hover); }
+.thesis-drawer footer button.is-primary { border-color: var(--color-primary); background: var(--color-primary); color: var(--color-text-inverse); }
+.thesis-drawer footer button.is-primary:hover { border-color: var(--color-primary-hover); background: var(--color-primary-hover); }
+.thesis-drawer footer button.is-danger { color: var(--color-danger); }
 
 @media (max-width: 480px) {
-  .thesis-drawer__facts {
-    grid-template-columns: 1fr;
-  }
+  .thesis-drawer { gap: 1rem; padding: 1rem 1rem 0; }
+  .thesis-drawer > footer { margin-inline: -1rem; padding-inline: 1rem; }
+  .thesis-drawer__facts { grid-template-columns: minmax(0, 1fr); gap: 0.5rem; }
+  .thesis-drawer__facts div { display: grid; grid-template-columns: 5rem minmax(0, 1fr); align-items: baseline; }
+  .thesis-drawer dd { margin: 0; }
+  .thesis-drawer__timeline li { grid-template-columns: minmax(0, 1fr); }
 }
 </style>

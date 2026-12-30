@@ -67,7 +67,10 @@ async def test_abandon_draft_with_materials(state):
                 FROM pg_roles WHERE rolname=current_user
             """))).one()
             assert tuple(rights) == (False, False, False, False)
-        deleted = await client.delete(path, headers=headers)
+        revision = (result.json()['data']['content_revision'] if state == 'APPLIED'
+                    else detail['current_version']['content_revision'])
+        delete_headers = {**headers, 'If-Draft-Revision': revision}
+        deleted = await client.delete(path, headers=delete_headers)
         assert deleted.status_code == 200, (state, deleted.status_code, deleted.text)
         assert (await client.get(path, headers=headers)).status_code == 404
         school_path = '/api/v1/school-review/theses'
@@ -88,7 +91,7 @@ async def test_abandon_draft_with_materials(state):
             for command in ('apply', 'cancel'):
                 assert (await client.post(f'/api/v1/pdf-transforms/{operation_id}:{command}',
                     headers={**headers,'If-Draft-Revision':detail['current_version']['content_revision']}, json={'expected_version': version})).status_code == 404
-        assert (await client.delete(path, headers=headers)).status_code == 404
+        assert (await client.delete(path, headers=delete_headers)).status_code == 404
         if checked or operation_id:
             for identity in (student, school):
                 async with runtime.session_factory() as session:
@@ -155,7 +158,7 @@ async def test_checked_draft_scope_and_submitted_history():
         source = next(f['file_id'] for f in detail['current_version']['files'] if f['purpose'] == 'anonymous')
         assert (await client.post(path+'/sensitive-checks', headers=auth(owner),
                                   json={'expected_version': detail['version'], 'file_id': source})).status_code == 200
-        assert (await client.delete(path, headers=auth(other))).status_code == 404
+        assert (await client.delete(path, headers={**auth(other), 'If-Draft-Revision': detail['current_version']['content_revision']})).status_code == 404
         async with runtime.session_factory() as session:
             await bind_candidate_identity(session, verified_access_claims(school['access_token']))
             with pytest.raises(DBAPIError) as denied:
@@ -165,10 +168,10 @@ async def test_checked_draft_scope_and_submitted_history():
         submitted = await client.post(path+':submit', headers=auth(owner), json={'version': detail['version'],
                                       'expected_content_revision': detail['current_version']['content_revision']})
         assert submitted.status_code == 200
-        assert (await client.delete(path, headers=auth(owner))).status_code == 409
+        assert (await client.delete(path, headers={**auth(owner), 'If-Draft-Revision': detail['current_version']['content_revision']})).status_code == 409
         back = await client.post(path+':withdraw', headers=auth(owner), json={'version': submitted.json()['data']['version']})
         assert back.status_code == 200 and back.json()['data']['stage'] == 'DRAFT'
-        assert (await client.delete(path, headers=auth(owner))).status_code == 409
+        assert (await client.delete(path, headers={**auth(owner), 'If-Draft-Revision': detail['current_version']['content_revision']})).status_code == 409
         assert (await client.get('/api/v1/theses/'+unrelated['id'], headers=auth(other))).status_code == 200
 
 
@@ -200,7 +203,7 @@ async def test_transform_in_flight_cannot_rebind_abandoned_draft(monkeypatch):
             'sources': [{'file_id': fid, 'pages': [1]}]}))
         try:
             assert await asyncio.to_thread(entered.wait, 8)
-            assert (await asyncio.wait_for(client.delete(path, headers=auth(owner)), 5)).status_code == 200
+            assert (await asyncio.wait_for(client.delete(path, headers={**auth(owner), 'If-Draft-Revision': detail['current_version']['content_revision']}), 5)).status_code == 200
         finally:
             release.set()
         assert (await generating).status_code == 404
@@ -243,11 +246,11 @@ async def test_checked_submit_and_abandon_serialize(winner):
                 await bind_candidate_identity(session, claims)
             pid = await second.scalar(text('SELECT pg_backend_pid()'))
             if winner == 'delete':
-                await service.delete_draft(first, user, tid)
+                await service.delete_draft(first, user, tid, detail['current_version']['content_revision'])
                 blocked = service.submit(second, user, tid, detail['version'], None, detail['current_version']['content_revision'])
             else:
                 await service.submit(first, user, tid, detail['version'], None, detail['current_version']['content_revision'])
-                blocked = service.delete_draft(second, user, tid)
+                blocked = service.delete_draft(second, user, tid, detail['current_version']['content_revision'])
             waiter = asyncio.create_task(blocked)
             try:
                 await wait_for_db_lock(runtime.session_factory, pid)
@@ -292,7 +295,7 @@ async def test_abandon_waits_for_running_detector_and_retains_report(monkeypatch
                 await bind_candidate_identity(session, claims)
                 pid = await session.scalar(text('SELECT pg_backend_pid()'))
                 user = CurrentUser(claims.user_id, claims.role, claims.tenant_id, {})
-                waiting = asyncio.create_task(service.delete_draft(session, user, tid))
+                waiting = asyncio.create_task(service.delete_draft(session, user, tid, detail['current_version']['content_revision']))
                 try:
                     await wait_for_db_lock(runtime.session_factory, pid)
                     release.set()
@@ -344,7 +347,7 @@ async def test_abandoned_draft_entrypoints_match_absent_resource_and_do_not_bloc
         pending_id = await pending(c,owner,tid)
         transform = {"expected_version":1,"purpose":"anonymous","operation":"EXTRACT","sources":[{"file_id":fid,"pages":[1]}]}
         op = (await c.post("/api/v1"+path+"/pdf-transforms",headers=auth(owner,"discard-preview"),json=transform)).json()["data"]
-        assert (await c.delete("/api/v1"+path,headers=h)).status_code == 200
+        assert (await c.delete("/api/v1"+path,headers={**h,"If-Draft-Revision":rev})).status_code == 200
         patch = {k:v[k] for k in ("title","abstract","discipline_code","discipline_name","keywords")}
         ver = {"version":1}
         checks = [
@@ -356,7 +359,7 @@ async def test_abandoned_draft_entrypoints_match_absent_resource_and_do_not_bloc
             ("GET",mine+"/published-result","s",None), ("GET",mine+"/published-result","t",None),
             ("GET",mine+"/objections","s",None), ("POST",mine+"/objections","s",{"reason":"复核"}),
             ("GET",path,"other",None), ("GET","/platform-review/dispatch-candidates?thesis_id="+tid,"p",None),
-            ("POST","/platform-review"+path+":assign","p",{"expert_id":str(uuid4())}),
+            ("POST","/platform-review"+path+":assign","p",{"expert_id":str(uuid4()),"expected_thesis_version":1,"expected_expert_version":1}),
             ("POST","/files:prepare-upload","s",{"thesis_id":tid,"purpose":"anonymous","filename":"sample.pdf"}),
             ("POST",f"/files/{pending_id}:complete","s",None), ("POST",f"/files/{pending_id}:complete-transform-source","s",None),
             ("POST",path+"/pdf-transforms","s",transform),

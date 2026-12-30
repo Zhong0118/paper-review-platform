@@ -282,6 +282,8 @@ class DockerPostgres:
 
 
 def _database_snapshot(owned: OwnedResources) -> dict:
+    restricted = {'users': 'password_hash', 'review_correction_requests': 'requested_by',
+                  'workflow_events': 'actor_id'}
     engine = create_engine(owned.database_url.replace("+asyncpg", "+psycopg"))
     try:
         with engine.connect() as conn:
@@ -306,14 +308,27 @@ def _database_snapshot(owned: OwnedResources) -> dict:
                                has_table_privilege(:role,:relation,'DELETE')
                     """), {"role": role, "relation": relation}).one()
                     grants[role] = dict(zip(("select", "insert", "update", "delete"), privileges))
-                    if name == "users":
-                        grants[role]["password_hash_select"] = conn.execute(text("""
-                            SELECT has_column_privilege(:role,:relation,'password_hash','SELECT')
-                        """), {"role": role, "relation": relation}).scalar_one()
+                    if name in restricted:
+                        column = restricted[name]
+                        grants[role][column + "_select"] = conn.execute(text("""
+                            SELECT has_column_privilege(:role,:relation,:column,'SELECT')
+                        """), {"role": role, "relation": relation, "column": column}).scalar_one()
+                    if name == "tenant_user_memberships":
+                        grants[role]["organization_id_update"] = conn.scalar(text("""
+                            SELECT has_column_privilege(:role,:relation,'organization_id','UPDATE')
+                        """), {"role": role, "relation": relation})
                 tables[name] = {"count": count, "owner": owner, "rls": rls,
                                 "force_rls": force, "grants": grants}
-            for name in ('review_result_versions', 'result_publications', 'review_correction_requests', 'review_correction_notes', 'review_result_revisions', 'tenant_sensitive_terms', 'anonymization_checks', 'pdf_transform_operations', 'experts', 'expert_import_previews', 'expert_tasks', 'batch_deadline_rules', 'task_extensions'):
-                rows = conn.execute(text(f'SELECT to_jsonb(t) FROM "{owned.schema}"."{name}" t ORDER BY id')).scalars().all()
+                if name == "tenant_user_memberships":
+                    guard = conn.scalar(text("""
+                        SELECT EXISTS (SELECT 1 FROM pg_trigger WHERE tgrelid = to_regclass(:relation)
+                                       AND tgname = 'student_college_guard' AND tgenabled IN ('O','A'))
+                    """), {"relation": relation})
+                    if not guard or not grants[owned.business_role]["organization_id_update"]:
+                        raise ValueError("missing student college guard or column permission")
+            for name in ('organizations', 'tenant_user_memberships', 'review_result_versions', 'review_check_receipts', 'result_publications', 'review_correction_requests', 'review_correction_notes', 'review_result_revisions', 'tenant_sensitive_terms', 'format_check_runs', 'anonymization_checks', 'pdf_transform_operations', 'experts', 'expert_import_previews', 'expert_profile_changes', 'thesis_versions', 'expert_tasks', 'batch_deadline_rules', 'task_extensions', 'dispatch_matching_rules'):
+                key = 'discipline_code' if name == 'dispatch_matching_rules' else 'id'
+                rows = conn.execute(text(f'SELECT to_jsonb(t) FROM "{owned.schema}"."{name}" t ORDER BY {key}')).scalars().all()
                 tables[name]['content_sha256'] = hashlib.sha256(
                     json.dumps(rows, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
             revision = conn.execute(text(f'SELECT version_num FROM "{owned.schema}".alembic_version')).scalar_one()
@@ -336,12 +351,13 @@ def _database_snapshot(owned: OwnedResources) -> dict:
                             ))]
     finally:
         engine.dispose()
-    if ("alembic_version" not in tables or len(tables) - 1 != 41 or
+    if ("alembic_version" not in tables or len(tables) - 1 != 45 or
             any(not value["rls"] or not value["force_rls"] or value["owner"] != owned.owner_role
                 for name, value in tables.items() if name != "alembic_version")):
-        raise ValueError("expected 41 FORCE RLS business tables")
-    if tables["users"]["grants"][owned.business_role]["password_hash_select"]:
-        raise ValueError("business role can read password hashes")
+        raise ValueError("expected 45 FORCE RLS business tables")
+    for table, column in restricted.items():
+        if tables[table]["grants"][owned.business_role][column + "_select"]:
+            raise ValueError(f"business role can read restricted column {table}.{column}")
     return {"tables": tables, "revision": revision, "file_rows": file_rows,
             "summaries": [{"id": str(i), "total": total, "rule_snapshot": rule}
                           for i, total, rule in summaries],

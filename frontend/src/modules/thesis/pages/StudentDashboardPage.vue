@@ -1,19 +1,18 @@
 <script setup lang="ts">
 import TimeScopeSelect from '@/components/app/TimeScopeSelect.vue'
 import { useTimeScope } from '@/composables/useTimeScope'
-import { computed, nextTick, onMounted, ref, watch, onBeforeUnmount } from 'vue'
+import { computed, defineAsyncComponent, nextTick, onMounted, ref, watch, onBeforeUnmount } from 'vue'
 import { useRouter } from 'vue-router'
 
 import BlindRail from '@/components/app/BlindRail.vue'
-import PageHeader from '@/components/app/PageHeader.vue'
 import { useStudentPortalService } from '@/demo/serviceProvider'
 import { deleteThesis, getThesis, listTheses, withdrawThesis } from '@/api/theses'
-import { toStudentThesisDetail } from '@/api/adapters'
+import { eligibilitySummary, toStudentThesisDetail, type WorkspaceEligibility } from '@/api/adapters'
 import { fetchEligibility } from '@/api/auth'
+import { apiStatus, isConflict } from '@/api/errors'
 import type {
   DemoAction,
   StudentAction,
-  StudentEligibility,
   StudentThesisDetail,
 } from '@/demo/types'
 import PortalLayout from '@/layouts/PortalLayout.vue'
@@ -22,7 +21,6 @@ import { useAuthStore } from '@/stores/auth'
 
 import EligibilityCard from '../components/EligibilityCard.vue'
 import StudentProgressTimeline from '../components/StudentProgressTimeline.vue'
-import StudentDemoScenarioController from '../components/StudentDemoScenarioController.vue'
 import StudentThesisDetailDrawer from '../components/StudentThesisDetailDrawer.vue'
 import StudentThesisFilters, {
   type StudentThesisFilter,
@@ -34,10 +32,13 @@ type ConfirmationAction = 'DELETE_DRAFT' | 'WITHDRAW_BEFORE_DISPATCH' | 'REQUEST
 const authStore = useAuthStore()
 const timeScope = useTimeScope()
 const demoEnabled = import.meta.env.VITE_DEMO_MODE === 'true'
+const StudentDemoScenarioController = demoEnabled
+  ? defineAsyncComponent(() => import('../components/StudentDemoScenarioController.vue'))
+  : null
 const router = useRouter()
 const service = demoEnabled ? useStudentPortalService() : null
 const theses = ref<StudentThesisDetail[]>([])
-const eligibility = ref<StudentEligibility | null>(null)
+const eligibility = ref<WorkspaceEligibility | null>(null)
 const selectedThesisId = ref<string | null>(null)
 const filter = ref<StudentThesisFilter>('ALL')
 const search = ref('')
@@ -47,7 +48,8 @@ const feedback = ref('')
 const eligibilityReason = ref('')
 const creating = ref(false)
 const drawerOpen = ref(false)
-const confirmationAction = ref<ConfirmationAction | null>(null)
+const confirmation = ref<{ action: ConfirmationAction; thesis: StudentThesisDetail } | null>(null)
+const confirmationAction = computed(() => confirmation.value?.action)
 const withdrawalReason = ref('')
 const actionPending = ref(false)
 const demoDialogOpen = ref(false)
@@ -59,6 +61,19 @@ const cancelConfirmation = ref<HTMLButtonElement>()
 const selectedThesis = computed(
   () => theses.value.find((thesis) => thesis.id === selectedThesisId.value) ?? null,
 )
+const currentPaper = computed(() => {
+  const batch = eligibility.value
+  if (demoEnabled || !batch?.batchId) return
+  return theses.value.find(t => t.batchId === batch.batchId && t.stage !== 'TERMINATED' &&
+    (!batch.activeThesisId || batch.activeThesisId === t.id))
+})
+const canOpenEditor = computed(() => currentPaper.value
+  ? currentPaper.value.allowedActions.includes('EDIT_THESIS')
+  : eligibility.value?.eligible && !eligibility.value.activeThesisId)
+const hiddenPaperId = computed(() => {
+  const id = eligibility.value?.activeThesisId
+  return id && !theses.value.some(t => t.id === id) ? id : null
+})
 
 function needsStudentAction(thesis: StudentThesisDetail) {
   return (
@@ -90,7 +105,7 @@ function matchingTheses(value = filter.value, query = search.value) {
   return theses.value.filter((thesis) => {
     if (!matchesFilter(thesis, value)) return false
     if (!normalized) return true
-    return [thesis.title, thesis.anonymousId, thesis.discipline.code, thesis.discipline.name].some(
+    return [thesis.title, thesis.anonymousId, thesis.id, thesis.batchName, thesis.discipline.code, thesis.discipline.name].some(
       (candidate) => candidate.toLocaleLowerCase().includes(normalized),
     )
   })
@@ -99,7 +114,8 @@ function matchingTheses(value = filter.value, query = search.value) {
 const filteredTheses = computed(() => matchingTheses())
 
 function chooseInitialThesis() {
-  const next = theses.value.find(needsStudentAction) ?? theses.value[0] ?? null
+  const visible = filteredTheses.value
+  const next = visible.find(needsStudentAction) ?? visible[0] ?? null
   selectedThesisId.value = next?.id ?? null
 }
 
@@ -119,38 +135,51 @@ function updateSearch(value: string) {
   keepSelectionVisible(matchingTheses(filter.value, value))
 }
 
+function clearFilters() {
+  search.value = ''
+  filter.value = 'ALL'
+  chooseInitialThesis()
+}
+
 function selectThesis(id: string) {
   selectedThesisId.value = id
   feedback.value = ''
 }
 
 let listGeneration = 0
+let revealOnReload: string | null = null
+function revealCurrentPaper() {
+  clearFilters()
+  revealOnReload = hiddenPaperId.value
+  if (timeScope.scope.value === 'all') void loadWorkspaceData(false)
+  else timeScope.setScope('all')
+}
+
 async function loadWorkspaceData(preserveSelection = true) {
   const request = ++listGeneration
+  const target = revealOnReload
+  revealOnReload = null
   loading.value = true
   listError.value = ''
   try {
     const [loadedEligibility, loaded] = await Promise.all([
       demoEnabled && service
         ? service.getStudentEligibility()
-        : fetchEligibility().then((elig) => ({
-            eligible: elig.eligible,
-            status: (elig.status as StudentEligibility['status']) || 'ELIGIBLE',
-            reason: elig.eligible ? '' : '当前没有有效送审资格',
-            batchId: elig.batch_id,
-            batchName: elig.batch_name,
-            deadline: elig.deadline,
-          })),
+        : fetchEligibility().then(eligibilitySummary, () => null),
       demoEnabled && service
         ? service.listStudentTheses()
         : listTheses(...timeScope.request()).then((items) => items.map(toStudentThesisDetail)),
     ])
     if (request !== listGeneration) return
     eligibility.value = loadedEligibility
-    eligibilityReason.value = loadedEligibility.eligible ? '' : loadedEligibility.reason
+    eligibilityReason.value = ''
     theses.value = loaded
-    if (!preserveSelection || !loaded.some((thesis) => thesis.id === selectedThesisId.value)) {
+    if (target && loaded.some((thesis) => thesis.id === target)) {
+      selectedThesisId.value = target
+      drawerOpen.value = true
+    } else if (!preserveSelection || !filteredTheses.value.some((thesis) => thesis.id === selectedThesisId.value)) {
       chooseInitialThesis()
+      if (target) feedback.value = '未找到原论文，请核对最新的批次和论文状态。'
     }
   } catch {
     if (request !== listGeneration) return
@@ -158,6 +187,14 @@ async function loadWorkspaceData(preserveSelection = true) {
   } finally {
     if (request === listGeneration) loading.value = false
   }
+}
+
+async function refreshEligibility() {
+  feedback.value = ''
+  await loadWorkspaceData()
+  await nextTick()
+  if (document.activeElement !== document.body) return
+  dashboardRoot.value?.querySelector<HTMLElement>('button[data-action]:enabled')?.focus()
 }
 
 function replaceThesis(detail: StudentThesisDetail) {
@@ -189,7 +226,7 @@ function errorMessage(error: unknown) {
 }
 
 async function createThesis() {
-  if (creating.value || loading.value || listError.value || !eligibility.value?.eligible) return
+  if (creating.value || loading.value || listError.value || !canOpenEditor.value) return
   creating.value = true
   feedback.value = ''
   try {
@@ -197,10 +234,7 @@ async function createThesis() {
       const created = await service.createStudentDraft()
       await router.push({path:'/student/thesis/edit',query:{thesisId:created.id}})
     } else {
-      const existing=theses.value.find(t=>t.batchId===eligibility.value?.batchId && t.stage!=='TERMINATED')
-      if (existing && !existing.allowedActions.includes('EDIT_THESIS')) {
-        selectThesis(existing.id); drawerOpen.value=true; return
-      }
+      const existing = currentPaper.value
       await router.push({path:'/student/thesis/edit',query:existing ? {thesisId:existing.id} : {}})
     }
   } catch (error) {
@@ -245,7 +279,8 @@ async function closeDrawer() {
 }
 
 async function openConfirmation(action: ConfirmationAction) {
-  confirmationAction.value = action
+  if (!selectedThesis.value) return
+  confirmation.value = { action, thesis: selectedThesis.value }
   withdrawalReason.value = ''
   drawerOpen.value = false
   await nextTick()
@@ -254,7 +289,7 @@ async function openConfirmation(action: ConfirmationAction) {
 
 async function closeConfirmation() {
   if (actionPending.value) return
-  confirmationAction.value = null
+  confirmation.value = null
   withdrawalReason.value = ''
   await restoreOverlayOpener()
 }
@@ -284,17 +319,18 @@ function handleConfirmationKeydown(event: KeyboardEvent) {
 }
 
 async function confirmAction() {
-  const action = confirmationAction.value
-  const thesisId = selectedThesisId.value
-  if (!action || !thesisId || actionPending.value) return
+  if (!confirmation.value || actionPending.value) return
+  const { action, thesis } = confirmation.value
+  const thesisId = thesis.id
   if (action !== 'DELETE_DRAFT' && !withdrawalReason.value.trim()) return
   actionPending.value = true
   feedback.value = ''
   try {
     if (action === 'DELETE_DRAFT') {
       if (demoEnabled && service) await service.deleteStudentDraft(thesisId)
-      else await deleteThesis(thesisId)
-      confirmationAction.value = null
+      else if (thesis.contentRevision) await deleteThesis(thesisId, thesis.contentRevision)
+      else throw new Error('缺少草稿版本，未删除。请刷新列表。')
+      confirmation.value = null
       await loadWorkspaceData(false)
       keepSelectionVisible(matchingTheses())
       feedback.value = '草稿已删除。'
@@ -306,9 +342,8 @@ async function confirmAction() {
       if (demoEnabled && service) {
         replaceThesis(await service.withdrawStudentThesis(thesisId, reason))
       } else {
-        const selected = theses.value.find((item) => item.id === thesisId)
-        const version = Number((selected as { version?: number } | undefined)?.version ?? 1)
-        replaceThesis(toStudentThesisDetail(await withdrawThesis(thesisId, version, reason)))
+        if (thesis.version == null) throw new Error('缺少论文版本，请刷新列表。')
+        replaceThesis(toStudentThesisDetail(await withdrawThesis(thesisId, thesis.version, reason, { handlesConflict: true })))
       }
       feedback.value = '论文已撤回，可继续修改材料。'
     } else if (demoEnabled && service) {
@@ -318,11 +353,17 @@ async function confirmAction() {
     } else {
       feedback.value = '派单后撤回申请尚未接入真实接口。'
     }
-    confirmationAction.value = null
+    confirmation.value = null
     withdrawalReason.value = ''
   } catch (error) {
-    confirmationAction.value = null
-    if (errorCode(error) === 'STATE_CONFLICT') {
+    confirmation.value = null
+    const missing = apiStatus(error) === 404
+    if (isConflict(error) || missing) {
+      await loadWorkspaceData()
+      feedback.value = missing ? '论文已移除或不可见。'
+        : action === 'DELETE_DRAFT' ? '草稿已变更，本次未删除。请核对最新内容。'
+        : '论文状态已变更，本次未撤回。请核对最新状态。'
+    } else if (errorCode(error) === 'STATE_CONFLICT') {
       await refreshSelectedThesis()
       feedback.value = '论文状态已更新，本次操作未执行。'
     } else {
@@ -355,7 +396,20 @@ function handleDrawerAction(action: StudentAction) {
 }
 
 onMounted(() => void loadWorkspaceData(false))
-watch([timeScope.scope, timeScope.identity], () => { if (!demoEnabled && authStore.user) { theses.value = []; selectedThesisId.value = null; void loadWorkspaceData(false) } })
+watch([timeScope.scope, timeScope.identity], ([, identity], [, previous]) => {
+  if (demoEnabled) return
+  if (identity !== previous) revealOnReload = null
+  listGeneration++
+  confirmation.value = null
+  drawerOpen.value = false
+  withdrawalReason.value = ''
+  overlayOpener.value = null
+  feedback.value = ''
+  eligibility.value = null
+  theses.value = []
+  selectedThesisId.value = null
+  if (authStore.user) void loadWorkspaceData(false)
+})
 onBeforeUnmount(() => { listGeneration++ })
 </script>
 
@@ -368,43 +422,47 @@ onBeforeUnmount(() => { listGeneration++ })
     :background-locked="drawerOpen || Boolean(confirmationAction) || demoDialogOpen"
   >
     <div ref="dashboardRoot" class="student-dashboard">
-      <PageHeader
-        eyebrow="PAGE-002 · STUDENT DESK"
-        title="我的论文"
-        description="选择一篇论文，即可查看该论文的五阶段进度、公开时间线和当前可执行操作。"
-      >
-        <template #actions>
-          <button
-            class="primary-action"
-            type="button"
-            data-action="create-thesis"
-            :disabled="creating || loading || !!listError || !eligibility?.eligible"
-            @click="createThesis"
-          >
-            {{ creating ? '正在新建…' : '新建论文' }}
-          </button>
-        </template>
-      </PageHeader>
-
-      <TimeScopeSelect v-if="!demoEnabled" :model-value="timeScope.scope.value" :meta="timeScope.meta.value" @update:model-value="timeScope.setScope" />
-      <BlindRail
+      <header class="work-tools">
+        <h1>我的论文</h1>
+        <TimeScopeSelect v-if="!demoEnabled && (theses.length > 1 || timeScope.scope.value !== 'all')"
+          compact :model-value="timeScope.scope.value" :meta="timeScope.meta.value" @update:model-value="timeScope.setScope" />
+        <button v-if="demoEnabled || canOpenEditor"
+          class="primary" type="button" data-action="create-thesis"
+          :title="currentPaper?.title" :disabled="creating || loading || !!listError || !canOpenEditor" @click="createThesis">
+          {{ creating ? '正在打开…' : currentPaper ? '继续编辑' : '新建论文' }}
+        </button>
+      </header>
+      <BlindRail v-if="demoEnabled"
         audience="本人论文、公开流程和学校处理说明"
         hidden-from="评审专家身份、内部派单队列和账务信息"
         stage="学生五阶段"
       />
 
-      <div class="student-dashboard__overview">
-        <EligibilityCard v-if="!loading && !listError && eligibility"
-          :eligible="eligibility?.eligible ?? false"
-          :batch-name="eligibility?.batchName ?? '资格信息加载中'"
-          :deadline="eligibility?.deadline || '未设置'"
-        />
-        <article class="deadline-card">
-          <span>当前批次说明</span>
-          <strong>五阶段</strong>
-          <p>材料提交后由学校审核；送审期间不公开专家身份。</p>
-        </article>
-      </div>
+      <template v-if="!loading && !listError">
+        <EligibilityCard v-if="eligibility && ((!currentPaper && !hiddenPaperId) || !eligibility.eligible || eligibility.deadline)"
+          :eligible="eligibility.eligible"
+          :reason="eligibility.reason"
+          :batch-name="eligibility.batchName"
+          :deadline="eligibility.deadline"
+          :hint="currentPaper && canOpenEditor && !eligibility.eligible ? '本批已有草稿，仍可继续编辑。' : eligibility.hint"
+        >
+          <button v-if="!demoEnabled && !eligibility.eligible" type="button" data-action="refresh-eligibility"
+            :disabled="creating" @click="refreshEligibility">刷新资格</button>
+        </EligibilityCard>
+        <div v-else-if="!eligibility" class="workspace-error" role="alert">
+          <p>送审资格加载失败，暂时不能新建论文。已保存的论文仍可查看。</p>
+          <button type="button" data-action="retry-eligibility" @click="refreshEligibility">重新查询资格</button>
+        </div>
+        <div v-if="hiddenPaperId" class="existing-paper">
+          <div>
+            <strong v-if="eligibility?.eligible && !eligibility.deadline">{{ eligibility.batchName }}</strong>
+            <p>{{ timeScope.scope.value === 'past_year' ? '本批已有论文，创建时间早于当前范围。' : '本批已有论文，请重新读取。' }}</p>
+          </div>
+          <button type="button" data-action="reveal-current" title="切换到全部时间并打开本批次已有论文" @click="revealCurrentPaper">
+            查看本批论文
+          </button>
+        </div>
+      </template>
       <p v-if="eligibilityReason" class="eligibility-note" role="alert">
         {{ eligibilityReason }}
       </p>
@@ -420,7 +478,7 @@ onBeforeUnmount(() => { listGeneration++ })
       <p v-else-if="loading" class="workspace-loading" role="status">正在加载论文记录…</p>
 
       <template v-else>
-        <StudentThesisFilters
+        <StudentThesisFilters v-if="demoEnabled || theses.length > 1 || (theses.length && (search || filter !== 'ALL'))"
           :model-value="filter"
           :search="search"
           :stats="stats"
@@ -428,36 +486,46 @@ onBeforeUnmount(() => { listGeneration++ })
           @update:search="updateSearch"
         />
 
-        <section v-if="theses.length === 0" class="workspace-empty">
+        <p v-if="!demoEnabled && !theses.length && !hiddenPaperId && timeScope.scope.value === 'past_year'" class="earlier-papers">
+          近一年没有新建论文
+          <button type="button" @click="timeScope.setScope('all')">查看全部时间</button>
+        </p>
+        <section v-else-if="demoEnabled && !theses.length" class="workspace-empty">
           <span aria-hidden="true">稿</span>
           <h2>还没有论文记录</h2>
-          <p>新建论文后可保存材料草稿，并在提交后查看学校审核与送审进度。</p>
+          <p v-if="eligibility?.eligible">新建论文后可保存材料草稿，并在提交后查看学校审核与送审进度。</p>
         </section>
 
-        <template v-else>
-          <StudentProgressTimeline v-if="selectedThesis" :thesis="selectedThesis" />
+        <template v-else-if="theses.length">
+          <StudentProgressTimeline v-if="demoEnabled && selectedThesis" :thesis="selectedThesis" />
 
           <section class="thesis-list" aria-labelledby="thesis-list-title">
-            <header>
+            <header :class="{ 'sr-only': !demoEnabled && theses.length === 1 }">
               <div>
-                <span>THESIS RECORDS</span>
                 <h2 id="thesis-list-title">论文记录</h2>
               </div>
               <small>显示 {{ filteredTheses.length }} / {{ theses.length }} 篇</small>
             </header>
-            <StudentThesisTable
+            <p v-if="!filteredTheses.length" class="no-matches" role="status">
+              没有符合条件的论文
+              <button type="button" data-action="clear-filters" @click="clearFilters">清除筛选</button>
+            </p>
+            <StudentThesisTable v-else
               :rows="filteredTheses"
+              :live="!demoEnabled"
               :selected-thesis-id="selectedThesisId"
               @select="selectThesis"
               @detail="openDetail"
               @action="handleAction"
             />
           </section>
+          <StudentProgressTimeline v-if="!demoEnabled && selectedThesis" :thesis="selectedThesis" :compact="filteredTheses.length === 1" />
         </template>
       </template>
     </div>
 
     <StudentDemoScenarioController
+      v-if="StudentDemoScenarioController"
       :enabled="demoEnabled"
       @changed="refreshDemoProjection"
       @reset-dialog-change="demoDialogOpen = $event"
@@ -466,12 +534,13 @@ onBeforeUnmount(() => { listGeneration++ })
     <template #modal>
       <StudentThesisDetailDrawer
         v-if="drawerOpen && selectedThesis"
+        :live="!demoEnabled"
         :thesis="selectedThesis"
         @close="closeDrawer"
         @action="handleDrawerAction"
       />
 
-      <div v-if="confirmationAction" class="dialog-backdrop">
+      <div v-if="confirmation" class="dialog-backdrop">
         <section
           ref="confirmationDialog"
           class="action-dialog"
@@ -489,6 +558,7 @@ onBeforeUnmount(() => { listGeneration++ })
                   : '确认撤回至草稿？'
             }}
           </h2>
+          <strong>{{ confirmation.thesis.title || '未命名论文' }}</strong>
           <p v-if="confirmationAction === 'DELETE_DRAFT'">
             删除后该草稿将从我的论文中移除，原材料不能再访问。
           </p>
@@ -528,6 +598,7 @@ onBeforeUnmount(() => { listGeneration++ })
             </button>
             <button
               v-else
+              class="is-primary"
               type="button"
               data-action="confirm-withdrawal"
               :disabled="actionPending || !withdrawalReason.trim()"
@@ -552,94 +623,82 @@ onBeforeUnmount(() => { listGeneration++ })
 .student-dashboard {
   display: grid;
   min-width: 0;
-  gap: 1.25rem;
-}
-
-.primary-action,
-.workspace-error button,
-.action-dialog button {
-  min-height: 2.5rem;
-  padding: 0.5rem 0.875rem;
-  border: 1px solid var(--color-primary);
-  border-radius: var(--radius-sm);
-  background: var(--color-primary);
-  color: var(--color-bg);
-  font-weight: 700;
-  cursor: pointer;
-}
-
-.primary-action:disabled,
-.action-dialog button:disabled {
-  border-color: var(--color-border);
-  background: var(--color-fill);
-  color: var(--color-text-disabled);
-  cursor: not-allowed;
-}
-
-.student-dashboard__overview {
-  display: grid;
-  grid-template-columns: minmax(0, 2fr) minmax(14rem, 1fr);
   gap: 1rem;
+  grid-template-columns: minmax(0, 1fr);
 }
 
-.deadline-card {
-  padding: 1.25rem;
-  border: 1px solid var(--color-border);
+/* 已取得资格时只作一行提示，不与论文列表争主次 */
+.student-dashboard :deep(.eligibility[data-eligible='true']) {
+  justify-content: flex-start;
+  padding: 0;
+  border: 0;
+  background: none;
+}
+.student-dashboard :deep(.eligibility[data-eligible='true'] div) { flex: 0 1 auto; }
+.student-dashboard :deep(.eligibility[data-eligible='true'] h2) { color: var(--color-success); font-size: 0.875rem; }
+.student-dashboard :deep(.eligibility[data-eligible='true'] svg) { width: 1rem; height: 1rem; }
+
+[data-action='refresh-eligibility'],
+.existing-paper button,
+.workspace-error button {
+  min-height: var(--control-height);
+  padding: 0 0.875rem;
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-sm);
   background: var(--color-bg);
-}
-
-.deadline-card > span {
-  display: block;
-  color: var(--color-text-secondary);
-  font-size: 0.75rem;
-}
-
-.deadline-card strong {
-  display: block;
-  margin-top: 0.5rem;
   color: var(--color-primary);
-  font-family: var(--font-display);
-  font-size: 1.5rem;
+  font-size: 0.875rem;
+  font-weight: 550;
+  cursor: pointer;
+  transition: border-color var(--duration-fast), background-color var(--duration-fast);
 }
-
-.deadline-card p {
-  margin: 0.5rem 0 0;
-  color: var(--color-text-secondary);
-  font-size: 0.75rem;
-  line-height: 1.6;
+:is([data-action='refresh-eligibility'], .existing-paper button, .workspace-error button):hover:enabled {
+  border-color: var(--color-border-hover);
+  background: var(--color-surface-hover);
 }
+[data-action='refresh-eligibility']:disabled { color: var(--color-text-disabled); cursor: default; }
 
 .eligibility-note,
 .workspace-feedback,
 .workspace-error,
-.workspace-loading {
+.workspace-loading,
+.existing-paper {
   margin: 0;
-  padding: 0.875rem 1rem;
+  padding: 0.75rem 1rem;
   border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
   background: var(--color-bg);
   color: var(--color-text-secondary);
+  font-size: 0.875rem;
+  line-height: 1.6;
 }
+.workspace-loading { padding-block: 2.5rem; text-align: center; }
 
 .eligibility-note,
 .workspace-error {
-  border-color: var(--color-danger);
-  color: var(--color-danger);
+  border-color: var(--color-status-danger-border);
+  background: var(--color-status-danger-bg);
+  color: var(--color-status-danger-fg);
 }
 
 .workspace-feedback {
-  border-left: 3px solid var(--color-info);
+  border-color: var(--color-status-info-border);
+  background: var(--color-status-info-bg);
+  color: var(--color-status-info-fg);
 }
 
+.existing-paper,
 .workspace-error {
   display: flex;
-  gap: 1rem;
+  flex-wrap: wrap;
+  gap: 0.5rem 1rem;
   align-items: center;
   justify-content: space-between;
 }
-
-.workspace-error p {
-  margin: 0;
-}
+.existing-paper > div { flex: 1 1 12rem; overflow-wrap: anywhere; }
+.existing-paper strong { color: var(--color-text-strong); font-weight: 600; }
+.existing-paper p,
+.workspace-error p { margin: 0; }
 
 .workspace-empty {
   display: grid;
@@ -648,55 +707,38 @@ onBeforeUnmount(() => { listGeneration++ })
   align-content: center;
   gap: 0.5rem;
   padding: 2rem;
-  border: 1px dashed var(--color-border);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
   background: var(--color-bg);
   text-align: center;
 }
+.workspace-empty > span { display: none; }
+.workspace-empty h2 { margin: 0; font-size: 1rem; font-weight: 600; }
+.workspace-empty p { margin: 0; color: var(--color-text-secondary); font-size: 0.875rem; }
 
-.workspace-empty > span {
-  display: grid;
-  width: 3rem;
-  height: 3rem;
-  place-items: center;
-  border: 1px solid var(--color-blind-rail);
-  border-radius: 50%;
-  color: var(--color-blind-rail);
-  font-family: var(--font-display);
-}
-
-.workspace-empty h2,
-.workspace-empty p {
+.no-matches {
   margin: 0;
-}
-
-.workspace-empty h2,
-.thesis-list h2 {
-  font-family: var(--font-display);
-}
-
-.workspace-empty p {
+  padding: 2.5rem 1rem;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-bg);
   color: var(--color-text-secondary);
-  font-size: 0.8125rem;
+  font-size: 0.875rem;
+  text-align: center;
 }
+.no-matches button { min-height: 2rem; padding: 0 0.5rem; color: var(--color-primary); cursor: pointer; }
+.no-matches button:hover { text-decoration: underline; text-underline-offset: 0.2em; }
 
+.thesis-list { min-width: 0; }
 .thesis-list > header {
   display: flex;
-  align-items: center;
+  align-items: baseline;
   justify-content: space-between;
+  gap: 1rem;
   margin-bottom: 0.625rem;
 }
-
-.thesis-list h2 {
-  margin: 0.15rem 0 0;
-  font-size: 1rem;
-}
-
-.thesis-list > header span,
-.thesis-list > header small {
-  color: var(--color-text-secondary);
-  font-family: var(--font-data);
-  font-size: 0.6875rem;
-}
+.thesis-list h2 { margin: 0; color: var(--color-text-strong); font-size: 1rem; font-weight: 600; }
+.thesis-list > header small { color: var(--color-text-secondary); font-size: 0.8125rem; font-variant-numeric: tabular-nums; }
 
 .dialog-backdrop {
   position: fixed;
@@ -705,77 +747,66 @@ onBeforeUnmount(() => { listGeneration++ })
   display: grid;
   place-items: center;
   padding: 1rem;
-  background: color-mix(in srgb, var(--color-primary-active) 50%, transparent);
+  background: var(--color-overlay);
 }
 
 .action-dialog {
   display: grid;
   width: min(28rem, 100%);
-  gap: 1rem;
-  padding: 1.25rem;
+  max-height: calc(100dvh - 2rem);
+  gap: 0.75rem;
+  overflow: auto;
+  padding: 1.25rem 1.5rem;
   border-radius: var(--radius-md);
   background: var(--color-bg);
-  box-shadow: var(--shadow-md);
-}
-
-.action-dialog h2,
-.action-dialog p {
-  margin: 0;
-}
-
-.action-dialog h2 {
-  font-family: var(--font-display);
-  font-size: 1.125rem;
-}
-
-.action-dialog p,
-.action-dialog label {
-  color: var(--color-text-secondary);
-  font-size: 0.8125rem;
+  box-shadow: var(--shadow-lg);
+  color: var(--color-text-body);
+  font-size: 0.875rem;
   line-height: 1.65;
+  overflow-wrap: anywhere;
 }
-
-.action-dialog label,
-.action-dialog label span {
-  display: grid;
-  gap: 0.35rem;
-}
-
+.action-dialog h2,
+.action-dialog p { margin: 0; }
+.action-dialog h2 { color: var(--color-text-strong); font-size: 1.125rem; font-weight: 600; }
+.action-dialog > strong { color: var(--color-text-strong); font-weight: 600; }
+.action-dialog label { display: grid; gap: 0.375rem; color: var(--color-text-body); font-weight: 550; }
 .action-dialog textarea {
   width: 100%;
-  padding: 0.625rem;
-  border: 1px solid var(--color-border);
+  padding: 0.5rem 0.75rem;
+  border: 1px solid var(--color-border-strong);
   border-radius: var(--radius-sm);
+  color: var(--color-text-primary);
+  font-weight: 400;
   resize: vertical;
 }
+.action-dialog textarea::placeholder { color: var(--color-text-tertiary); opacity: 1; }
+.action-dialog textarea:hover { border-color: var(--color-border-hover); }
+.action-dialog textarea:focus-visible { border-color: var(--color-focus); outline-offset: 0; }
 
-.action-dialog footer {
-  display: flex;
-  gap: 0.5rem;
-  justify-content: end;
-}
-
-.action-dialog footer button:first-child {
+.action-dialog footer { display: flex; gap: 0.5rem; justify-content: flex-end; margin-top: 0.5rem; }
+.action-dialog button {
+  min-height: var(--control-height);
+  padding: 0 1rem;
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-sm);
   background: var(--color-bg);
-  color: var(--color-primary);
+  color: var(--color-text-body);
+  font-weight: 550;
+  cursor: pointer;
+  transition: border-color var(--duration-fast), background-color var(--duration-fast);
 }
+.action-dialog button:hover:enabled { border-color: var(--color-border-hover); background: var(--color-surface-hover); }
+.action-dialog button:is(.is-primary, .is-danger) { border-color: transparent; color: var(--color-text-inverse); }
+.action-dialog .is-primary { background: var(--color-primary); }
+.action-dialog .is-primary:hover:enabled { background: var(--color-primary-hover); }
+.action-dialog .is-danger { background: var(--color-danger); }
+.action-dialog .is-danger:hover:enabled { background: var(--color-danger-hover); }
+.action-dialog button:disabled { opacity: 0.55; cursor: default; }
 
-.action-dialog button.is-danger {
-  border-color: var(--color-danger);
-  background: var(--color-danger);
-}
-
-@media (max-width: 900px) {
-  .student-dashboard__overview {
-    grid-template-columns: 1fr;
-  }
-}
-
-@media (max-width: 480px) {
-  .workspace-error,
-  .action-dialog footer {
-    align-items: stretch;
-    flex-direction: column;
-  }
+@media (max-width: 640px) {
+  [data-action='refresh-eligibility'],
+  .existing-paper button,
+  .workspace-error button { min-height: 2.5rem; }
+  .action-dialog footer button { flex: 1; min-height: 2.5rem; }
 }
 </style>

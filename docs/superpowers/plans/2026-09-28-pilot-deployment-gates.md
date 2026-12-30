@@ -1,48 +1,28 @@
-# Pilot Deployment Gates Implementation Plan
+# 首批试点放行清单
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking. Inline execution; no automatic commit/push/deploy.
+本清单负责目标环境验收，当前进度见[路线图](../../CURRENT.md)。放行条件与安全边界以[正式环境设计](../specs/2026-09-28-pilot-deployment-gates-design.md)为准。开发库、隔离演练及历史 CI 只能证明各自范围。以下各项须有目标环境证据，缺项保持未勾选。
 
-**Goal:** 在环境输入与授权满足后，依次完成 T09-B/T10-B/T11-B；当前仅交付条件化操作方案。
+## 验收前登记
 
-**Architecture:** 复用本地验证结果，以实际环境配置/离线维护/配套恢复/发布门禁收口。不预选云平台。
+- [ ] 指定校方与运维负责人、操作窗口和已授权的操作。登记环境标识、网络入口、密钥保管方式、私有存储、备份位置与保留期限、可接受的数据丢失窗口（RPO）和恢复时长（RTO）。
+- [ ] 固定候选前后端构建、清单 SHA-256、迁移头、代理配置、维护工具、回退版本。传递压缩包时同时登记归档摘要。在收件环境安装依赖前按[候选检查说明](../../../README.md#生成和核对试点候选)核对独立登记的摘要，保留原始副本。逐项登记执行时间、操作者、结论、脱敏证据位置和遗留问题。密码、令牌、身份材料与论文不入仓库。
 
-**Tech Stack:** 当前应用栈、部署环境选定的TLS代理/运行服务和PostgreSQL备份工具。
+## T09-B 运行与权限
 
-**Spec:** [正式环境设计](../specs/2026-09-28-pilot-deployment-gates-design.md)。
+- [ ] 真实构建关闭演示，生产禁止种子。验证 HTTPS、请求大小限制、私有文件无直链、敏感响应无缓存。检查正常、错误、重定向日志均无查询串和认证信息。
+- [ ] 在实际交付目录按[运行要求](../../../README.md#材料与部署)使用登记的迁移头执行离线预检。核对生产材料目录绝对路径，用获准的样稿验证重启后仍可按权限读取。
+- [ ] 验证离线迁移和就绪探针。业务角色对 `alembic_version` 仅有读取权限，认证角色无访问权限，两者均不得插入、更新、删除或清空版本记录。运行进程仅持业务与认证连接，二者分离且均无迁移和绕过 RLS 的权限。逐表核对 owner、授权与强制 RLS，实测跨校读取、学校不可见专家身份、管理员和专家原稿拒绝。
+- [ ] 按[离线账号维护](../../../backend/README.md#离线账号维护)演练核身、停服和阻止重连、开通、交付与重置。验证未知旧账号不能升级，重置后旧会话及下载地址失效，审计去敏。
+- [ ] 改派、终止或更换材料后，测试旧任务、旧地址与仍打开的阅读页面。验证前台复核、页面返回、暂时断网和切稿，不以客户端隐藏代替服务端拒绝。
 
-## Global Constraints
+## T10-B 恢复与回退
 
-- 当前状态 ENVIRONMENT_BLOCKED；不得执行真实部署、正式数据导入或恢复破坏。
-- 输入到齐后先产出具体配置供审查；授权只针对具体环境/动作，不等于允许上传秘密。
-- 本地开发测试仍仅 5433/paper_review_test；真实环境动作需另行明确授权。
+- [ ] 同一停写窗口取得数据库、私有文件、版本、权限和校验清单。用独立恢复目标演练。损坏文件、清单缺失、版本或目标不符时拒绝执行或切流量。禁止覆盖在线库。
+- [ ] 核对恢复后的全部表、内容和文件哈希、owner、授权及强制 RLS。轮换 JWT 密钥，撤销刷新会话，实测旧访问、刷新和下载令牌全部失效，再用普通身份复验流程。记录备份编号和恢复目标。
+- [ ] 用上个获准构建及其配套数据库和文件演练回退，核对实测耗时与损失窗口。超出 RPO 或 RTO 时停止放行，禁止强制执行有损降级。[本机演练](../../operations/pilot-recovery-runbook.md)仅供开发验证。
 
-### T09-B1：实际运行配置与离线账号维护
+## T11-B 试点签核
 
-**Files:** 环境输入记录 `docs/operations/pilot-environment.md`；运行说明 `docs/operations/pilot-deployment.md`；修改 `backend/app/core/config.py`、`backend/alembic/env.py`、必要的连接入口；创建 `backend/scripts/admin_maintenance.py`、`backend/tests/test_admin_maintenance.py`，补 `backend/tests/test_production_safety.py`。部署服务配置路径在选定进程/容器后明确登记，不在当前仓库猜建。
-
-**Interfaces:** 运行配置无需 owner 凭据，迁移入口必须显式提供 owner 连接且禁止业务账号迁移；维护 CLI 只 bootstrap/reset-global-password，拒绝在线运行和非全局目标。
-
-- [ ] 校验设计全部环境输入，缺失写具体阻断，不使用默认值拼部署命令。凭据通过秘密存储引用。
-- [ ] 先写失败测试：production API 仅有business/auth也能启动；迁移缺 migration URL拒绝且不回退业务URL；运行进程不持有owner URL；既有角色分离负例不退化。固定运行/迁移入口的配置契约后最小实现，不简单删除所有production校验。
-- [ ] 写维护红灯：未知已有username不升级；reset仅global expert/platform/system；口令不进argv/日志；非维护窗口拒绝；成功同事务更新auth_version/refresh撤销/审计，失败无半成账号。按设计实现，独立测试库验证。
-- [ ] `backend/.venv/bin/pytest backend/tests/test_admin_maintenance.py backend/tests/test_production_safety.py backend/tests/test_rls_roles.py backend/tests/test_token_revocation.py -c backend/pyproject.toml -q --tb=short`。以实际代理/私有目录验证TLS、无query日志、无静态直链。输出部署配置与证据后取得所需部署授权，再启动目标服务。
-
-### T10-B1：目标环境恢复和旧版本回退
-
-**Files:** 更新 `docs/operations/pilot-recovery-runbook.md`；创建 `docs/reviews/pilot-production-recovery.md`；只修改实际部署脚本中的备份/恢复部分，不改业务模型。
-
-**Interfaces:** 消费已批准环境、RPO/RTO和T09-B1构建；输出备份编号、恢复目标和版本、实际耗时/数据窗口、通过/拒绝证据。
-
-- [ ] 先做安全负例：错误目标/缺少清单/文件损坏/构建版本不匹配时恢复命令未执行或不切流量；不能向在线生产覆盖验证。
-- [ ] 停写后备份DB+文件，恢复到明确授权的隔离目标，普通角色复验主链、28表RLS、文件hash；JWT轮换、refresh撤销后确认旧三类token拒绝。
-- [ ] 使用上一已批准构建和对应备份演练回退；实际耗时/损失窗口满足已确认RPO/RTO才PASS。实际工具命令根据环境记录无密码版本，不用本地结果代替。
-
-### T11-B1：发布审批与正式试点
-
-**Files:** 创建 `docs/reviews/pilot-release-decision.md`，更新 CURRENT/HANDOFF/任务板。
-
-**Interfaces:** 消费T09-B1/T10-B1、完整本地验收、CI记录、数据授权；输出允许/拒绝放行的具体依据。
-
-- [ ] 检查有任一阻断、未授权正式数据、未明确回滚联系人/条件即NO-GO；不以“大部分测试通过”放行。
-- [ ] 目标环境用授权样本复验六角色主链与敏感负例，记实际构建/迁移/备份编号；用户确认具体试点窗口及发布动作后才切流量。
-- [ ] 发布后观察错误率/核心路径/存储可用性，按预先批准的停止阈值和负责人处置；阈值在实际试点运行方案中确定，不由模型临时编造。记录T01–T11最终各自状态。
+- [ ] 核对 T09-B、T10-B、候选版本的 CI 或约定替代检查。按[六角色矩阵](../../reviews/pilot-acceptance-matrix.md)在目标环境用获准的虚构样本复验主链、并发、权限与异常恢复，记录构建、迁移、备份编号和实测结果。
+- [ ] 校方确认账号发放、数据来源与授权、保留和删除规则、修改稿线下验收人、支持与故障联系人。明确停止阈值、回退负责人和窗口。
+- [ ] 形成放行或拒绝结论，列出证据位置和剩余风险。任一阻断未解除或缺少明确授权时禁止切流量或导入正式数据。获准放行后观察错误率、核心流程与存储，记录异常处置和最终结论。

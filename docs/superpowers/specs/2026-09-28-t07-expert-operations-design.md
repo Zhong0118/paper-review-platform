@@ -18,7 +18,7 @@
 
 - `GET /api/v1/platform-review/experts`：返回全部专家的 ID、账号、姓名、单位、职称、学科、资格/服务状态、回避学校/导师、版本；不返回密码、联系方式、任务中的学生信息或费用。
 - `POST /api/v1/platform-review/experts`：创建全局专家账号、角色和专家档案；输入登录名、展示名、初始密码、单位、职称及学科编码。密码只写哈希，响应绝不回显。用户名冲突 409；无效/停用学科 422。一次事务内完成，成功时同事务记录成功审计，失败整体回滚。
-- `PATCH /api/v1/platform-review/experts/{id}`：仅改单位、职称、学科编码；请求带 `version`，旧版本 409。展示姓名、登录名和密码修改不在本项实现；当前没有可供平台使用的全局专家账号恢复流程，不得向用户声称已有。正式试点前由 T09-B 明确安全发放及恢复方案。
+- `PATCH /api/v1/platform-review/experts/{id}` 的基础字段包括单位、职称、学科编码，扩展资料见 [E09](2026-10-12-e09-expert-profile-import-design.md)。请求带 `version`，旧版本返回 409。资料编辑不修改姓名、登录名或密码。运营人员转交专家恢复请求，经核验由运维使用[离线命令](../../../backend/README.md#离线账号维护)重置。正式试点仍需 T09-B 验收。
 - `POST .../{id}:review-qualification`：`APPROVED/REJECTED` + 非空理由；`POST .../{id}:set-service-status`：`AVAILABLE/UNAVAILABLE` + 非空理由。使用相同版本检查与审计。暂停或驳回只禁止新的派单，原任务继续履约；恢复服务不自动批准资格。
 - `PUT .../{id}/conflicts`：带专家版本，以完整集合替换两类回避；先验证所有学校 ID 存在，输入去重，单事务原子替换；审计记录变更摘要，不写敏感全文。配置变化立即影响新指派。
 

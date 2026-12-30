@@ -1,1 +1,0 @@
-早期备忘，无规范效力。现行文档从 [CURRENT.md](CURRENT.md) 读起。

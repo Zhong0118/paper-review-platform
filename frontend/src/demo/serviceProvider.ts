@@ -100,8 +100,6 @@ export function createScenarioServiceProvider(
     : createUnavailableService()
 }
 
-export const scenarioService = createScenarioServiceProvider()
-
 export const scenarioServiceKey: InjectionKey<ScenarioService> = Symbol('scenario-service')
 export const studentPortalServiceKey: InjectionKey<StudentPortalService> = scenarioServiceKey
 

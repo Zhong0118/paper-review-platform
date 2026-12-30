@@ -220,6 +220,8 @@ describe('student thesis material editor', () => {
 
     await wrapper.get('[data-action="open-submit-confirmation"]').trigger('click')
     expect(wrapper.get('[role="dialog"]').text()).toContain('提交后将进入学校材料审核')
+    expect(wrapper.get('[role="dialog"]').text()).toContain('首次派单前')
+    expect(wrapper.get('[role="dialog"]').text()).toContain('撤回')
 
     const confirm = wrapper.get('[data-action="confirm-submit"]')
     void confirm.trigger('click')

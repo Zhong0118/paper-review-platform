@@ -2,7 +2,7 @@ from app.shared.time_scope import TimeScopeRequest, time_scope_request
 import json
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Header, Request
+from fastapi import APIRouter, Depends, Header, Request, Response
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -10,7 +10,7 @@ from app.core.response import ok
 from app.db.session import get_session
 from app.modules.auth.deps import CurrentUser, require_roles
 from app.modules.dispatch import service as dispatch_service
-from app.modules.dispatch import extensions
+from app.modules.dispatch import extensions, matching
 from app.modules.review.service import ReviewDraftWrite, ReviewPayload, ReviewSubmission
 from app.modules.review import service as review_service
 from app.modules.thesis import service as thesis_service
@@ -24,6 +24,15 @@ task_router = APIRouter(prefix="/api/v1", tags=["expert-tasks"])
 class AssignBody(BaseModel):
     model_config = ConfigDict(extra='forbid')
     expert_id: UUID
+    expected_matching_version: int | None = Field(default=None, strict=True, ge=0)
+    expected_thesis_version: int = Field(strict=True, ge=1)
+    expected_expert_version: int = Field(strict=True, ge=1)
+
+
+class ReassignBody(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    expert_id: UUID
+    expected_matching_version: int | None = Field(default=None, strict=True, ge=0)
     expected_expert_version: int | None = Field(default=None,strict=True,ge=1)
 
 
@@ -31,15 +40,48 @@ class RejectBody(BaseModel):
     reason: str
 
 
+@platform_router.get("/dispatch-rules")
+async def matching_rules(
+    request: Request,
+    current: CurrentUser = Depends(require_roles(RoleCode.PLATFORM_REVIEWER)),
+    session: AsyncSession = Depends(get_session),
+):
+    data = await matching.list_rules(session, current)
+    return ok(data, request_id=getattr(request.state, "request_id", None))
+
+
+@platform_router.put("/dispatch-rules")
+async def update_matching_rule(
+    body: matching.RuleWrite, request: Request,
+    current: CurrentUser = Depends(require_roles(RoleCode.PLATFORM_REVIEWER)),
+    session: AsyncSession = Depends(get_session),
+    idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
+):
+    payload = body.model_dump()
+    request_id = getattr(request.state, "request_id", None)
+    cached = await thesis_service.remember_idempotent(session, current, idempotency_key, "dispatch-rule", payload)
+    if cached:
+        return ok(cached, request_id=request_id)
+    data = await matching.save_rule(session, current, body, request_id)
+    await thesis_service.store_idempotent(session, current, idempotency_key, "dispatch-rule", payload, data)
+    await session.commit()
+    return ok(data, request_id=request_id)
+
+
 @platform_router.get("/dispatch-queue")
 async def queue(
     request: Request,
+    response: Response,
     status_filter: str = "ALL",
     current: CurrentUser = Depends(require_roles(RoleCode.PLATFORM_REVIEWER)),
     session: AsyncSession = Depends(get_session),
     scope: TimeScopeRequest = Depends(time_scope_request),
 ):
-    data = await dispatch_service.dispatch_queue(session, current, time_scope=scope.scope, as_of=scope.as_of, status_filter=status_filter)
+    pending = await extensions.pending_task_ids(session)
+    response.headers['X-Pending-Extensions'] = str(len(pending))
+    data = await dispatch_service.dispatch_queue(
+        session, current, pending=pending, time_scope=scope.scope, as_of=scope.as_of, status_filter=status_filter,
+    )
     return ok(data, request_id=getattr(request.state, "request_id", None))
 
 
@@ -71,7 +113,9 @@ async def assign(
         return ok(cached, request_id=getattr(request.state, "request_id", None))
     thesis, task = await dispatch_service.assign(
         session, current, thesis_id, body.expert_id, getattr(request.state, "request_id", None),
-        expected_expert_version=body.expected_expert_version
+        expected_thesis_version=body.expected_thesis_version,
+        expected_expert_version=body.expected_expert_version,
+        expected_matching_version=body.expected_matching_version,
     )
     data = await thesis_service.serialize_thesis(session, current, thesis)
     data["task"] = {"id": str(task.id), "status": task.status, "expert_id": str(task.expert_id)}
@@ -206,7 +250,7 @@ async def expert_reject(
 
 @task_router.post("/expert-tasks/{task_id}:reassign")
 async def reassign_task(
-    task_id: UUID, body: AssignBody, request: Request,
+    task_id: UUID, body: ReassignBody, request: Request,
     current: CurrentUser = Depends(require_roles(RoleCode.PLATFORM_REVIEWER)),
     session: AsyncSession = Depends(get_session),
     idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
@@ -217,7 +261,8 @@ async def reassign_task(
         return ok(cached, request_id=getattr(request.state, "request_id", None))
     await dispatch_service.lock_task_thesis(session, task_id)
     thesis, task = await dispatch_service.reassign(session, current, task_id, body.expert_id, getattr(request.state, "request_id", None),
-                                                   expected_expert_version=body.expected_expert_version)
+                                                   expected_expert_version=body.expected_expert_version,
+                                                   expected_matching_version=body.expected_matching_version)
     data = await thesis_service.serialize_thesis(session, current, thesis)
     data["task"] = {"id": str(task.id), "status": task.status, "replaces_task_id": str(task.replaces_task_id)}
     await thesis_service.store_idempotent(session, current, idempotency_key, "reassign", payload, data)

@@ -1,1 +1,0 @@
-# 通用pydantic schema

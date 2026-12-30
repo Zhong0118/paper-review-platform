@@ -3,19 +3,7 @@ import json
 import pytest
 from httpx import AsyncClient
 
-from tests.helpers import auth, login, ready_thesis
-
-
-async def expert_id(client: AsyncClient, platform: dict, thesis_id: str, username_hint: str) -> str:
-    res = await client.get(
-        f"/api/v1/platform-review/dispatch-candidates?thesis_id={thesis_id}",
-        headers=auth(platform),
-    )
-    assert res.status_code == 200, res.text
-    for item in res.json()["data"]:
-        if username_hint in (item.get("username") or "") or username_hint in (item.get("display_name") or ""):
-            return item["expert_id"]
-    raise AssertionError(res.json())
+from tests.helpers import assignment_payload, auth, login, ready_thesis
 
 
 @pytest.mark.asyncio
@@ -48,11 +36,11 @@ async def test_first_assign_moves_under_review_and_accept_acl(client: AsyncClien
         headers=auth(school, idempotency="cd-2"),
         json={"version": thesis["version"]},
     )
-    zhou = await expert_id(client, platform, thesis["id"], "zhou")
+    zhou = await assignment_payload(client, platform, thesis["id"], "expert.zhou")
     assigned = await client.post(
         f"/api/v1/platform-review/theses/{thesis['id']}:assign",
         headers=auth(platform, idempotency="as-1"),
-        json={"expert_id": zhou},
+        json=zhou,
     )
     assert assigned.status_code == 200, assigned.text
     assert assigned.json()["data"]["stage"] == "UNDER_REVIEW"
@@ -83,11 +71,11 @@ async def test_reject_then_reassign_new_task(client: AsyncClient, seed):
         headers=auth(school, idempotency="cd-3"),
         json={"version": thesis["version"]},
     )
-    zhou = await expert_id(client, platform, thesis["id"], "zhou")
+    zhou = await assignment_payload(client, platform, thesis["id"], "expert.zhou")
     first = await client.post(
         f"/api/v1/platform-review/theses/{thesis['id']}:assign",
         headers=auth(platform, idempotency="as-2"),
-        json={"expert_id": zhou},
+        json=zhou,
     )
     task_id = first.json()["data"]["task"]["id"]
     rejected = await client.post(
@@ -97,19 +85,25 @@ async def test_reject_then_reassign_new_task(client: AsyncClient, seed):
     )
     assert rejected.status_code == 200
     assert rejected.json()["data"]["status"] == "REJECTED"
-    qian = await expert_id(client, platform, thesis["id"], "钱")
-    # 0835 mismatch should 409 if we require exact match — seed qian as 0835.
-    # Reassign uses API that still checks discipline. For this test assign qian via reassign
-    # after we only allow matching. Use zhou already rejected so reassign to qian may 409.
-    # Spec: qian is 0835, thesis 0812 → direction_mismatch 409. Reassign same discipline expert only.
-    # Create second 0812 expert? Plan seed only qian 0835. Duplicate zhou 409.
-    dup = await client.post(
-        f"/api/v1/platform-review/theses/{thesis['id']}:assign",
-        headers=auth(platform, idempotency="as-dup"),
-        json={"expert_id": zhou},
+    assign_url = f"/api/v1/platform-review/theses/{thesis['id']}:assign"
+    qian = await assignment_payload(client, platform, thesis["id"], "expert.qian")
+    assert (await client.post(assign_url, headers=auth(platform), json=qian)).status_code == 409
+    current = await assignment_payload(client, platform, thesis["id"], "expert.zhou")
+    dup = await client.post(assign_url, headers=auth(platform, idempotency="as-dup"), json=current)
+    assert dup.status_code == 200, dup.text
+    assert dup.json()["data"]["task"]["id"] != task_id
+    second = dup.json()["data"]["task"]["id"]
+    rejected = await client.post(
+        f"/api/v1/expert/tasks/{second}:reject", headers=auth(zhou_user), json={"reason": "时间冲突"},
     )
-    # zhou task is REJECTED (terminal) so a NEW assign of zhou is allowed as new task
-    assert dup.status_code in (200, 409)
+    assert rejected.status_code == 200
+    replay = await client.post(assign_url, headers=auth(platform, "as-dup"), json=current)
+    assert replay.json()["data"]["task"]["id"] == second
+    stale = await client.post(assign_url, headers=auth(platform, "as-stale"), json=current)
+    assert stale.status_code == 409 and "VERSION_CONFLICT" in stale.text
+    refreshed = await assignment_payload(client, platform, thesis["id"], "expert.zhou")
+    resent = await client.post(assign_url, headers=auth(platform, "as-new"), json=refreshed)
+    assert resent.status_code == 200 and resent.json()["data"]["task"]["id"] != second
 
 
 @pytest.mark.asyncio
@@ -121,11 +115,11 @@ async def test_school_progress_hides_expert_identity(client: AsyncClient, seed):
         headers=auth(school, idempotency="cd-4"),
         json={"version": thesis["version"]},
     )
-    zhou = await expert_id(client, platform, thesis["id"], "zhou")
+    zhou = await assignment_payload(client, platform, thesis["id"], "expert.zhou")
     await client.post(
         f"/api/v1/platform-review/theses/{thesis['id']}:assign",
         headers=auth(platform, idempotency="as-4"),
-        json={"expert_id": zhou},
+        json=zhou,
     )
     progress = await client.get(
         f"/api/v1/school-review/theses/{thesis['id']}/progress",
@@ -171,7 +165,7 @@ async def test_wrong_role_and_tenant_and_stage(client: AsyncClient, seed):
     res = await client.post(
         f"/api/v1/platform-review/theses/{thesis['id']}:assign",
         headers=auth(school, idempotency="nope"),
-        json={"expert_id": "00000000-0000-0000-0000-000000000001"},
+        json={"expert_id": "00000000-0000-0000-0000-000000000001", "expected_thesis_version": thesis["version"], "expected_expert_version": 1},
     )
     assert res.status_code == 403
     hidden = await client.get(
@@ -205,7 +199,7 @@ async def test_wrong_role_and_tenant_and_stage(client: AsyncClient, seed):
         missing = await client.post(
             f"/api/v1/platform-review/theses/{thesis['id']}:assign",
             headers=auth(platform, idempotency="cross"),
-            json={"expert_id": "00000000-0000-0000-0000-000000000099"},
+            json={"expert_id": "00000000-0000-0000-0000-000000000099", "expected_thesis_version": thesis["version"], "expected_expert_version": 1},
         )
         assert missing.status_code in (404, 409, 422)
 
@@ -220,12 +214,56 @@ async def test_unaccepted_expert_cannot_read_anonymous(client: AsyncClient, seed
         headers=auth(school, idempotency="cd-5"),
         json={"version": thesis["version"]},
     )
-    zhou = await expert_id(client, platform, thesis["id"], "zhou")
+    zhou = await assignment_payload(client, platform, thesis["id"], "expert.zhou")
     assigned = await client.post(
         f"/api/v1/platform-review/theses/{thesis['id']}:assign",
         headers=auth(platform, idempotency="as-5"),
-        json={"expert_id": zhou},
+        json=zhou,
     )
     task_id = assigned.json()["data"]["task"]["id"]
     materials = await client.get(f"/api/v1/expert/tasks/{task_id}/materials", headers=auth(expert_user))
     assert materials.status_code == 404
+
+
+async def test_school_intake_distinguishes_sent_round_and_omits_materials(client, seed):
+    from tests.helpers import create_draft
+
+    student, school, thesis = await ready_thesis(client, seed)
+    foreign = await login(client, "other.student", seed.password)
+    await create_draft(client, foreign)
+    queue = "/api/v1/school-review/preparation-queue"
+    detail = "/api/v1/school-review/theses/" + thesis["id"]
+
+    async def get_row():
+        response = await client.get(queue + "?time_scope=past_year", headers=auth(school))
+        assert response.status_code == 200, response.text
+        assert response.headers["X-Time-Scope"] == "past_year"
+        [item] = response.json()["data"]
+        assert item["id"] == thesis["id"]
+        assert item["review_batch"]["id"] == thesis["review_batch"]["id"]
+        assert item["updated_at"] and item["student"]["student_no"] == "20260042"
+        assert set(item["current_version"]) == {"id", "title", "discipline_code", "discipline_name", "school_program"}
+        assert item["checked_version_no"] == 1
+        assert item["version_no"] == (2 if item["stage"] == "DRAFT" else 1)
+        assert item["anonymization"] == {"auto_conclusion": "PASS"}
+        assert not {"recent_events", "allowed_actions", "return_reason"}.intersection(item)
+        return item
+
+    assert (await client.get(queue, headers=auth(student))).status_code == 403
+    assert not (await get_row())["dispatch_confirmed"]
+    sent = await client.post(detail + ":confirm-dispatch", headers=auth(school, "send"),
+                             json={"version": thesis["version"]})
+    assert sent.status_code == 200
+    current = (await client.get(detail, headers=auth(school))).json()["data"]
+    assert current["dispatch_confirmed"] and "CONFIRM_DISPATCH" not in current["allowed_actions"]
+    assert (await get_row())["dispatch_confirmed"]
+    closeout = "/api/v1/school-admin/batches/" + thesis["review_batch"]["id"] + "/closeout"
+    [unpublished] = (await client.get(closeout, headers=auth(school))).json()["data"]["unpublished"]
+    assert unpublished["dispatch_confirmed"]
+    withdrawn = await client.post("/api/v1/theses/" + thesis["id"] + ":withdraw", headers=auth(student),
+                                  json={"version": thesis["version"], "reason": "重新核对"})
+    assert withdrawn.status_code == 200
+    draft = await get_row()
+    assert draft["stage"] == "DRAFT" and not draft["dispatch_confirmed"]
+    [unpublished] = (await client.get(closeout, headers=auth(school))).json()["data"]["unpublished"]
+    assert not unpublished["dispatch_confirmed"]

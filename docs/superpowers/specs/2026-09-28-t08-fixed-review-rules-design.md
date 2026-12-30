@@ -1,6 +1,6 @@
 # T08：固定试点评审规则与轮次快照
 
-状态：设计完成、未实施。依据 [试点决定](2026-09-22-pilot-scope-decisions.md)。保留单专家、六维 100 分，不做多专家、规则编辑器、改分、更正审批或新的 workflow 状态。
+固定试点规则已实施，依据[试点决定](2026-09-22-pilot-scope-decisions.md)。保留单专家、六维 100 分。后续的[评阅结果更正](2026-10-12-e01-review-result-correction-design.md)沿用原轮次规则。
 
 ## 决策与接口
 
@@ -31,7 +31,13 @@
 
 这些 code 是新结果响应字段 `outcome` 的取值，不是 AnonymizationConclusion（其中 PASS/FAIL 用于匿名检测），也不是 ThesisStage。发布仍完成现有学校发布流程；FAIL/REVISION_REQUIRED 不自动终止、回退或发起新轮次。“修改后通过”表示评分档位，不表示平台已验过修改稿；真实页面注明结果档位不替代学校后续处置。专家 recommendation 仍为独立评语，不覆盖计算档位。
 
-新增 `review/rules.py`：`pilot_rule_snapshot() -> dict` 返回深拷贝；`validate_rule_snapshot(snapshot) -> dict` 校验固定 v1 全内容并返回副本，未知版本/损坏规则 409，不能降级回常量；`outcome_for_total(snapshot,total) -> dict` 返回 `{code,label}`，不在 0..100 的整数为 409。ReviewPayload 的六个最终分数用严格整数，拒绝 bool/小数/数字字符串；draft 仍沿用既有可暂存的完整六维字段契约，正式提交检查每维范围及必填评语。
+`review/rules.py` 的 `pilot_rule_snapshot()` 返回深拷贝。`validate_rule_snapshot(snapshot)` 校验固定 v1 全内容并返回副本，未知或损坏规则返回 409，不能降级回常量。`outcome_for_total(snapshot,total)` 返回 `{code,label}`，范围外的整数返回 409。
+
+### 评分草稿与最终提交
+
+真实评阅与更正草稿都传齐六个评分键。未填和清空用 JSON `null`，主动给零用整数 `0`。已填项必须是原轮次规则范围内的整数，拒绝布尔值、小数与数字字符串。重开草稿保留原值，既有数字零不推断为未填。草稿继续使用各自原有的版本校验，无需迁移。
+
+六项未齐时显示待评数与已填小计，允许暂存。检查评语与最终提交均要求六项为严格整数，最终提交还校验分值范围与必填评语。编辑后重新核对，正式结果和发布快照不写入空分值。
 
 `validate_for_submit(payload, rule_snapshot)` 与 `total_score(payload, rule_snapshot)` 使用轮次规则；`submit_final` 在原论文→任务锁内加载规则。`maybe_close_round`、`_summary_results`、`publish` 使用所属轮次或 summary 快照的人数和校验；`published_result` 仅读 summary+正式结果现有可见表。禁止为方便前端扩大结果表 RLS。
 
@@ -60,4 +66,4 @@
 
 学校只读规则端点复用现有 `thesis/router.py` 的 school_router（实际 `/school-review` 命名空间在此），不另建重复router。轮次和汇总数据库校验比较JSONB规范化文本，而不仅是JSONB `=`：后者会把1与1.0视作相等，可能让严格规则读取失效；已增加普通SQL及汇总约束负例。迁移仍不修改分数、评语、发布记录或原RLS。
 
-按用户“困难项优先”的最新授权，T08-1/2可以在T07-2后端验收后先执行；T07-3/4与T08-3仍单独等待页面及模块验收，不据此提前放行整模块。
+当前复验范围和正式放行状态见[项目现状](../../CURRENT.md)。
